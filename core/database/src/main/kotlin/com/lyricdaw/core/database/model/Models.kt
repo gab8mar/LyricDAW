@@ -71,12 +71,61 @@ data class FxConfig(
     val reverb: ReverbConfig = ReverbConfig()
 )
 
+enum class CreatorRole(val displayName: String) {
+    SINGER("Cantante"),
+    SONGWRITER("Compositor"),
+    PRODUCER("Productor");
+
+    companion object {
+        fun fromString(raw: String?): CreatorRole? {
+            if (raw.isNullOrBlank()) return null
+            return entries.firstOrNull {
+                it.name.equals(raw.trim(), ignoreCase = true) ||
+                    it.displayName.equals(raw.trim(), ignoreCase = true)
+            }
+        }
+    }
+}
+
+data class UserProfile(
+    val username: String,
+    val googleEmail: String? = null,
+    val roles: Set<CreatorRole>,
+    val createdAt: Long
+) {
+    init {
+        require(username.isNotBlank()) { "Username cannot be blank" }
+        require(roles.isNotEmpty()) { "At least one role is required" }
+    }
+}
+
+data class VirtualStudio(
+    val id: String,
+    val name: String,
+    val ownerUsername: String,
+    val createdAt: Long
+)
+
+data class StudioMember(
+    val id: String,
+    val studioId: String,
+    val username: String,
+    val role: CreatorRole,
+    val addedAt: Long
+)
+
+data class VirtualStudioWithMembers(
+    val studio: VirtualStudio,
+    val members: List<StudioMember>
+)
+
 data class Project(
     val id: String,
     val title: String,
     val bpm: Int = DEFAULT_BPM,
     val timeSignature: TimeSignature = TimeSignature.FOUR_FOUR,
     val musicalKey: String? = null,
+    val studioId: String? = null,
     val sampleRate: Int = DEFAULT_SAMPLE_RATE,
     val createdAt: Long,
     val updatedAt: Long

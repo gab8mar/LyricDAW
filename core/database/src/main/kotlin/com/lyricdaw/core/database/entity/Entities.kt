@@ -7,10 +7,67 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 
+@Entity(tableName = "user_profile")
+data class UserProfileEntity(
+    @PrimaryKey val id: Int = 1,
+    val username: String,
+    val googleEmail: String? = null,
+    val rolesCsv: String,
+    val createdAt: Long
+)
+
+@Entity(tableName = "virtual_studios")
+data class VirtualStudioEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val ownerUsername: String,
+    val createdAt: Long
+)
+
+@Entity(
+    tableName = "studio_members",
+    foreignKeys = [
+        ForeignKey(
+            entity = VirtualStudioEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["studioId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["studioId"])
+    ]
+)
+data class StudioMemberEntity(
+    @PrimaryKey val id: String,
+    val studioId: String,
+    val username: String,
+    val role: String,
+    val addedAt: Long
+)
+
+data class VirtualStudioWithMembersRelation(
+    @Embedded val studio: VirtualStudioEntity,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "studioId"
+    )
+    val members: List<StudioMemberEntity>
+)
+
 @Entity(
     tableName = "projects",
+    foreignKeys = [
+        ForeignKey(
+            entity = VirtualStudioEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["studioId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
     indices = [
-        Index(value = ["updatedAt"])
+        Index(value = ["updatedAt"]),
+        Index(value = ["studioId"])
     ]
 )
 data class ProjectEntity(
@@ -20,6 +77,7 @@ data class ProjectEntity(
     val timeSignatureNumerator: Int = 4,
     val timeSignatureDenominator: Int = 4,
     val musicalKey: String? = null,
+    val studioId: String? = null,
     val sampleRate: Int = 48000,
     val createdAt: Long,
     val updatedAt: Long

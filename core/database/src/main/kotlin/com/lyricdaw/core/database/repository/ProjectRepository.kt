@@ -18,7 +18,8 @@ interface ProjectRepository {
         title: String,
         bpm: Int = Project.DEFAULT_BPM,
         timeSignature: TimeSignature = TimeSignature.FOUR_FOUR,
-        sampleRate: Int = Project.DEFAULT_SAMPLE_RATE
+        sampleRate: Int = Project.DEFAULT_SAMPLE_RATE,
+        studioId: String? = null
     ): String
 
     suspend fun updateProject(project: Project)
@@ -27,7 +28,13 @@ interface ProjectRepository {
 
     suspend fun renameProject(projectId: String, newTitle: String)
 
-    suspend fun duplicateProject(projectId: String): String
+    suspend fun moveProjectToStudio(projectId: String, targetStudioId: String?)
+
+    suspend fun duplicateProject(
+        projectId: String,
+        targetStudioId: String? = null,
+        useSourceStudio: Boolean = true
+    ): String
 
     suspend fun deleteProject(projectId: String)
 
@@ -38,6 +45,8 @@ interface ProjectRepository {
     suspend fun upsertLyricBlock(block: LyricBlock)
 
     suspend fun deleteLyricBlocks(blockIds: List<String>)
+
+    suspend fun replaceLyrics(projectId: String, blocks: List<LyricBlock>)
 
     suspend fun splitLyricBlock(blockId: String, splitAtMs: Long): Pair<LyricBlock, LyricBlock>?
 

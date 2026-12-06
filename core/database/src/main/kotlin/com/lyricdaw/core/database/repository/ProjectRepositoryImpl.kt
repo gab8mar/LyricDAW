@@ -46,7 +46,8 @@ class ProjectRepositoryImpl @Inject constructor(
         title: String,
         bpm: Int,
         timeSignature: TimeSignature,
-        sampleRate: Int
+        sampleRate: Int,
+        studioId: String?
     ): String {
         val sanitizedTitle = title.trim().ifEmpty { "Sin título" }
         val now = System.currentTimeMillis()
@@ -55,6 +56,7 @@ class ProjectRepositoryImpl @Inject constructor(
             title = sanitizedTitle,
             bpm = bpm,
             timeSignature = timeSignature,
+            studioId = studioId,
             sampleRate = sampleRate,
             createdAt = now,
             updatedAt = now
@@ -90,7 +92,15 @@ class ProjectRepositoryImpl @Inject constructor(
         projectDao.rename(projectId, sanitized, System.currentTimeMillis())
     }
 
-    override suspend fun duplicateProject(projectId: String): String {
+    override suspend fun moveProjectToStudio(projectId: String, targetStudioId: String?) {
+        projectDao.moveToStudio(projectId, targetStudioId, System.currentTimeMillis())
+    }
+
+    override suspend fun duplicateProject(
+        projectId: String,
+        targetStudioId: String?,
+        useSourceStudio: Boolean
+    ): String {
         val source = getProject(projectId)
             ?: throw IllegalArgumentException("Project not found: $projectId")
         val newProjectId = UUID.randomUUID().toString()
@@ -99,6 +109,7 @@ class ProjectRepositoryImpl @Inject constructor(
         val copiedProject = source.project.copy(
             id = newProjectId,
             title = "${source.project.title} (copia)",
+            studioId = if (useSourceStudio) source.project.studioId else targetStudioId,
             createdAt = now,
             updatedAt = now
         )
@@ -202,6 +213,17 @@ class ProjectRepositoryImpl @Inject constructor(
             for (pid in affectedProjects) {
                 projectDao.touch(pid, now)
             }
+        }
+    }
+
+    override suspend fun replaceLyrics(projectId: String, blocks: List<LyricBlock>) {
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            lyricBlockDao.deleteByProject(projectId)
+            if (blocks.isNotEmpty()) {
+                lyricBlockDao.upsertAll(blocks.map { it.toEntity() })
+            }
+            projectDao.touch(projectId, now)
         }
     }
 

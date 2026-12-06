@@ -28,4 +28,7 @@ interface LyricBlockDao {
 
     @Query("DELETE FROM lyric_blocks WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
+
+    @Query("DELETE FROM lyric_blocks WHERE projectId = :projectId")
+    suspend fun deleteByProject(projectId: String)
 }

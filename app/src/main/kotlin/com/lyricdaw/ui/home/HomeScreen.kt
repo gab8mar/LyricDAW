@@ -2,6 +2,7 @@ package com.lyricdaw.ui.home
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,7 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeScreen(
     windowSizeClass: WindowSizeClass,
+    onOpenProject: (String) -> Unit,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -160,6 +162,7 @@ fun HomeScreen(
                         items(state.projects, key = { it.id }) { project ->
                             ProjectCard(
                                 project = project,
+                                onClick = { onOpenProject(project.id) },
                                 onRename = { viewModel.onIntent(HomeIntent.RequestRename(project)) },
                                 onDuplicate = { viewModel.onIntent(HomeIntent.DuplicateProject(project.id)) },
                                 onExport = {
@@ -186,6 +189,7 @@ fun HomeScreen(
                         items(state.projects, key = { it.id }) { project ->
                             ProjectCard(
                                 project = project,
+                                onClick = { onOpenProject(project.id) },
                                 onRename = { viewModel.onIntent(HomeIntent.RequestRename(project)) },
                                 onDuplicate = { viewModel.onIntent(HomeIntent.DuplicateProject(project.id)) },
                                 onExport = {
@@ -260,6 +264,7 @@ private fun EmptyHomeState(
 @Composable
 private fun ProjectCard(
     project: Project,
+    onClick: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
     onExport: () -> Unit,
@@ -271,7 +276,11 @@ private fun ProjectCard(
             .format(Date(project.updatedAt))
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -339,6 +348,12 @@ private fun ProjectCard(
                     onClick = {},
                     label = { Text(project.timeSignature.displayText) }
                 )
+                project.musicalKey?.let { key ->
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(key) }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))

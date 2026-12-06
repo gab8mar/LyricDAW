@@ -1,0 +1,85 @@
+package com.lyricdaw.ui.studio
+
+import android.net.Uri
+import com.lyricdaw.core.audio.TrackHandle
+import com.lyricdaw.core.database.model.LyricBlock
+import com.lyricdaw.core.database.model.Project
+import com.lyricdaw.core.database.model.Track
+
+enum class GridSnap(val label: String, val subdivisionPerBeat: Int?) {
+    FREE("Libre", null),
+    QUARTER("1/4", 1),
+    EIGHTH("1/8", 2)
+}
+
+data class LoadedTrackUi(
+    val track: Track,
+    val handle: TrackHandle,
+    val waveform: FloatArray,
+    val peak: Float = 0f
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is LoadedTrackUi) return false
+        return track == other.track &&
+            handle == other.handle &&
+            waveform.contentEquals(other.waveform) &&
+            peak == other.peak
+    }
+
+    override fun hashCode(): Int {
+        var result = track.hashCode()
+        result = 31 * result + handle.hashCode()
+        result = 31 * result + waveform.contentHashCode()
+        result = 31 * result + peak.hashCode()
+        return result
+    }
+}
+
+data class StudioUiState(
+    val project: Project? = null,
+    val tracks: List<LoadedTrackUi> = emptyList(),
+    val lyrics: List<LyricBlock> = emptyList(),
+    val isPlaying: Boolean = false,
+    val isRecording: Boolean = false,
+    val isAnalyzing: Boolean = false,
+    val isListeningSpeech: Boolean = false,
+    val playheadMs: Long = 0L,
+    val masterPeakL: Float = 0f,
+    val masterPeakR: Float = 0f,
+    val dpPerSecond: Float = 90f,
+    val gridSnap: GridSnap = GridSnap.QUARTER,
+    val composerText: String = "",
+    val editingBlock: LyricBlock? = null,
+    val message: String? = null
+)
+
+sealed interface StudioIntent {
+    data object TogglePlayPause : StudioIntent
+    data object Stop : StudioIntent
+    data class SeekTo(val positionMs: Long) : StudioIntent
+    data object ToggleRecord : StudioIntent
+
+    data class ImportAudioTrack(val uri: Uri) : StudioIntent
+    data class AnalyzeTrack(val trackId: String) : StudioIntent
+    data class SetTrackVolume(val trackId: String, val volumeDb: Float) : StudioIntent
+    data class ToggleMute(val trackId: String) : StudioIntent
+    data class ToggleSolo(val trackId: String) : StudioIntent
+    data class DeleteTrack(val trackId: String) : StudioIntent
+
+    data class UpdateComposerText(val text: String) : StudioIntent
+    data object SubmitLyricLine : StudioIntent
+    data object StartSpeechDictation : StudioIntent
+    data object StopSpeechDictation : StudioIntent
+
+    data class CommitLyricBlockPosition(val blockId: String, val newStartMs: Long) : StudioIntent
+    data class OpenEditBlock(val block: LyricBlock) : StudioIntent
+    data object DismissEditBlock : StudioIntent
+    data class SaveEditedBlock(val block: LyricBlock) : StudioIntent
+    data class SplitBlockAtPlayhead(val blockId: String) : StudioIntent
+    data class DeleteBlock(val blockId: String) : StudioIntent
+
+    data class SetZoom(val dpPerSecond: Float) : StudioIntent
+    data class SetGridSnap(val gridSnap: GridSnap) : StudioIntent
+    data object MessageShown : StudioIntent
+}

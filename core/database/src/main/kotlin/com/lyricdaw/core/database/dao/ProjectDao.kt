@@ -32,4 +32,7 @@ interface ProjectDao {
 
     @Query("UPDATE projects SET title = :title, updatedAt = :updatedAt WHERE id = :id")
     suspend fun rename(id: String, title: String, updatedAt: Long)
+
+    @Query("UPDATE projects SET bpm = :bpm, musicalKey = :musicalKey, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateMusicalMetadata(id: String, bpm: Int, musicalKey: String?, updatedAt: Long)
 }

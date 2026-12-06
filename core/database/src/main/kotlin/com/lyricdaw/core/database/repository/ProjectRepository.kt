@@ -23,6 +23,8 @@ interface ProjectRepository {
 
     suspend fun updateProject(project: Project)
 
+    suspend fun updateMusicalMetadata(projectId: String, bpm: Int, musicalKey: String?)
+
     suspend fun renameProject(projectId: String, newTitle: String)
 
     suspend fun duplicateProject(projectId: String): String

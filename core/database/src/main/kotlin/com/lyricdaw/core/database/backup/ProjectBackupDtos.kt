@@ -29,6 +29,7 @@ data class ProjectBackupDto(
     val bpm: Int = Project.DEFAULT_BPM,
     val timeSignatureNumerator: Int = 4,
     val timeSignatureDenominator: Int = 4,
+    val musicalKey: String? = null,
     val sampleRate: Int = Project.DEFAULT_SAMPLE_RATE,
     val createdAt: Long,
     val updatedAt: Long
@@ -66,6 +67,7 @@ fun ProjectWithContent.toBackupDto(): ProjectBackup = ProjectBackup(
         bpm = project.bpm,
         timeSignatureNumerator = project.timeSignature.numerator,
         timeSignatureDenominator = project.timeSignature.denominator,
+        musicalKey = project.musicalKey,
         sampleRate = project.sampleRate,
         createdAt = project.createdAt,
         updatedAt = project.updatedAt
@@ -104,6 +106,7 @@ fun ProjectBackupDto.toDomain(newId: String, now: Long): Project = Project(
         numerator = timeSignatureNumerator.coerceAtLeast(1),
         denominator = timeSignatureDenominator.coerceAtLeast(1)
     ),
+    musicalKey = musicalKey,
     sampleRate = if (sampleRate > 0) sampleRate else Project.DEFAULT_SAMPLE_RATE,
     createdAt = now,
     updatedAt = now

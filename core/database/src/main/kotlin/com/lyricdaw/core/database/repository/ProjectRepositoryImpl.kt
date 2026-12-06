@@ -74,6 +74,16 @@ class ProjectRepositoryImpl @Inject constructor(
         projectDao.upsert(updated.toEntity())
     }
 
+    override suspend fun updateMusicalMetadata(projectId: String, bpm: Int, musicalKey: String?) {
+        val clampedBpm = bpm.coerceIn(Project.BPM_RANGE)
+        projectDao.updateMusicalMetadata(
+            id = projectId,
+            bpm = clampedBpm,
+            musicalKey = musicalKey,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
     override suspend fun renameProject(projectId: String, newTitle: String) {
         val sanitized = newTitle.trim()
         require(sanitized.isNotEmpty()) { "Project title cannot be blank" }

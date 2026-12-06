@@ -76,6 +76,7 @@ data class Project(
     val title: String,
     val bpm: Int = DEFAULT_BPM,
     val timeSignature: TimeSignature = TimeSignature.FOUR_FOUR,
+    val musicalKey: String? = null,
     val sampleRate: Int = DEFAULT_SAMPLE_RATE,
     val createdAt: Long,
     val updatedAt: Long

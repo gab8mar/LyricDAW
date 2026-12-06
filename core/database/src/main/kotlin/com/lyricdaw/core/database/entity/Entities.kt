@@ -19,6 +19,7 @@ data class ProjectEntity(
     val bpm: Int = 120,
     val timeSignatureNumerator: Int = 4,
     val timeSignatureDenominator: Int = 4,
+    val musicalKey: String? = null,
     val sampleRate: Int = 48000,
     val createdAt: Long,
     val updatedAt: Long

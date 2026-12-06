@@ -32,6 +32,7 @@ class ProjectBackupSerializationTest {
                 title = "Balada Nocturna",
                 bpm = 96,
                 timeSignature = TimeSignature.SIX_EIGHT,
+                musicalKey = "F# Minor",
                 sampleRate = 48000,
                 createdAt = 1000L,
                 updatedAt = 2000L
@@ -98,6 +99,7 @@ class ProjectBackupSerializationTest {
         assertEquals(96, decoded.project.bpm)
         assertEquals(6, decoded.project.timeSignatureNumerator)
         assertEquals(8, decoded.project.timeSignatureDenominator)
+        assertEquals("F# Minor", decoded.project.musicalKey)
         assertEquals(1, decoded.tracks.size)
         assertEquals(decoded.tracks.first().fxConfig, original.tracks.first().fx)
         assertEquals(2, decoded.lyrics.size)

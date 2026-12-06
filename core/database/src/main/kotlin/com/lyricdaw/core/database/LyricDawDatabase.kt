@@ -17,7 +17,7 @@ import com.lyricdaw.core.database.entity.TrackEntity
         TrackEntity::class,
         LyricBlockEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)

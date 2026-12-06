@@ -2,6 +2,8 @@ package com.lyricdaw.core.database.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.lyricdaw.core.database.LyricDawDatabase
 import com.lyricdaw.core.database.dao.LyricBlockDao
 import com.lyricdaw.core.database.dao.ProjectDao
@@ -26,6 +28,12 @@ abstract class DatabaseModule {
     abstract fun bindProjectRepository(impl: ProjectRepositoryImpl): ProjectRepository
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN musicalKey TEXT DEFAULT NULL")
+            }
+        }
+
         @Provides
         @Singleton
         fun provideDatabase(@ApplicationContext context: Context): LyricDawDatabase =
@@ -33,7 +41,10 @@ abstract class DatabaseModule {
                 context,
                 LyricDawDatabase::class.java,
                 "lyricdaw.db"
-            ).build()
+            )
+                .addMigrations(MIGRATION_1_2)
+                .fallbackToDestructiveMigration()
+                .build()
 
         @Provides
         fun provideProjectDao(database: LyricDawDatabase): ProjectDao = database.projectDao()

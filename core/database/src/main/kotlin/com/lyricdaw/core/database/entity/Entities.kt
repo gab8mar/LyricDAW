@@ -12,6 +12,8 @@ data class UserProfileEntity(
     @PrimaryKey val id: Int = 1,
     val username: String,
     val googleEmail: String? = null,
+    val avatarPath: String? = null,
+    val isSignedIn: Boolean = true,
     val rolesCsv: String,
     val createdAt: Long
 )

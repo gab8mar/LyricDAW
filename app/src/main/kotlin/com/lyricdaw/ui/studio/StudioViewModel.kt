@@ -13,6 +13,8 @@ import com.lyricdaw.core.audio.export.MixTrackInput
 import com.lyricdaw.core.audio.export.Mp4VideoExporter
 import com.lyricdaw.core.audio.export.OfflineWavMixer
 import com.lyricdaw.core.audio.importer.AudioImporter
+import com.lyricdaw.core.audio.sfx.SoundEffectGenerator
+import com.lyricdaw.core.audio.sfx.SoundEffectPreset
 import com.lyricdaw.core.audio.timing.MusicalTimeConverter
 import com.lyricdaw.core.database.model.LyricBlock
 import com.lyricdaw.core.database.model.Project
@@ -173,6 +175,10 @@ class StudioViewModel @Inject constructor(
             }
         }
     }
+
+    fun isDirectSpeechAvailable(): Boolean = speechToTextProvider.isDirectRecognizerAvailable()
+
+    fun currentPlayheadMs(): Long = audioEngine.currentPositionMs()
 
     fun pollRealtime() {
         val posMs = audioEngine.currentPositionMs()
@@ -352,6 +358,35 @@ class StudioViewModel @Inject constructor(
 
             StudioIntent.ShareHandled -> {
                 _uiState.update { it.copy(pendingShare = null) }
+            }
+
+            StudioIntent.OpenAddLayerMenu -> {
+                _uiState.update { it.copy(showAddLayerMenu = true) }
+            }
+
+            StudioIntent.DismissAddLayerMenu -> {
+                _uiState.update { it.copy(showAddLayerMenu = false) }
+            }
+
+            StudioIntent.OpenSfxDialog -> {
+                _uiState.update { it.copy(showAddLayerMenu = false, showSfxDialog = true) }
+            }
+
+            StudioIntent.DismissSfxDialog -> {
+                _uiState.update { it.copy(showSfxDialog = false) }
+            }
+
+            is StudioIntent.AddSoundEffect -> addSoundEffectTrack(intent.preset)
+
+            is StudioIntent.AddDictatedLyric -> insertDictatedBlock(intent.text, intent.startMs)
+
+            StudioIntent.FocusLyricComposer -> {
+                _uiState.update {
+                    it.copy(
+                        showAddLayerMenu = false,
+                        focusComposerTrigger = it.focusComposerTrigger + 1
+                    )
+                }
             }
 
             is StudioIntent.SetZoom -> {
@@ -630,28 +665,77 @@ class StudioViewModel @Inject constructor(
         speechToTextProvider.startListening(
             languageTag = "es-ES",
             onResult = { recognized ->
-                val snappedStart = snapIfEnabled(captureStartMs, project, _uiState.value.gridSnap)
-                val duration = MusicalTimeConverter
-                    .msPerBar(project.bpm, project.timeSignature.numerator)
-                    .roundToLong()
-                    .coerceAtLeast(1500L)
-
-                val block = LyricBlock(
-                    id = UUID.randomUUID().toString(),
-                    projectId = project.id,
-                    trackId = _uiState.value.tracks.firstOrNull()?.track?.id,
-                    text = recognized,
-                    startMs = snappedStart,
-                    durationMs = duration
-                )
-                viewModelScope.launch {
-                    projectRepository.upsertLyricBlock(block)
-                }
+                insertDictatedBlock(recognized, captureStartMs)
             },
             onError = { err ->
                 _uiState.update { it.copy(message = err) }
             }
         )
+    }
+
+    private fun insertDictatedBlock(recognized: String, captureStartMs: Long) {
+        val project = _uiState.value.project ?: return
+        val clean = recognized.trim()
+        if (clean.isEmpty()) return
+        val snappedStart = snapIfEnabled(captureStartMs, project, _uiState.value.gridSnap)
+        val duration = MusicalTimeConverter
+            .msPerBar(project.bpm, project.timeSignature.numerator)
+            .roundToLong()
+            .coerceAtLeast(1500L)
+
+        val block = LyricBlock(
+            id = UUID.randomUUID().toString(),
+            projectId = project.id,
+            trackId = _uiState.value.tracks.firstOrNull()?.track?.id,
+            text = clean,
+            startMs = snappedStart,
+            durationMs = duration
+        )
+        viewModelScope.launch {
+            projectRepository.upsertLyricBlock(block)
+        }
+    }
+
+    private fun addSoundEffectTrack(preset: SoundEffectPreset) {
+        val project = _uiState.value.project ?: return
+        val insertOffsetMs = audioEngine.currentPositionMs()
+        viewModelScope.launch {
+            _uiState.update { it.copy(showSfxDialog = false, isAnalyzing = true) }
+            val (relPath, destFile) = withContext(Dispatchers.IO) {
+                fileStorage.newRecordingFile(projectId)
+            }
+            val genResult = SoundEffectGenerator.generateWav(
+                preset = preset,
+                outputFile = destFile,
+                sampleRate = project.sampleRate
+            )
+            if (genResult.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        isAnalyzing = false,
+                        message = "No se pudo generar el efecto de sonido"
+                    )
+                }
+                return@launch
+            }
+
+            val nextIndex = (_uiState.value.tracks.maxOfOrNull { it.track.orderIndex } ?: -1) + 1
+            val sfxTrack = Track(
+                id = UUID.randomUUID().toString(),
+                projectId = projectId,
+                name = "SFX · ${preset.displayName}",
+                filePath = relPath,
+                startOffsetMs = insertOffsetMs,
+                orderIndex = nextIndex
+            )
+            projectRepository.upsertTrack(sfxTrack)
+            _uiState.update {
+                it.copy(
+                    isAnalyzing = false,
+                    message = "Efecto agregado: ${preset.displayName}"
+                )
+            }
+        }
     }
 
     private fun commitLyricPosition(blockId: String, newStartMs: Long) {

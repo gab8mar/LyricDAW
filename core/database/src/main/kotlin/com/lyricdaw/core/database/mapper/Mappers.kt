@@ -31,6 +31,8 @@ fun UserProfileEntity.toDomain(): UserProfile {
     return UserProfile(
         username = username,
         googleEmail = googleEmail,
+        avatarPath = avatarPath,
+        isSignedIn = isSignedIn,
         roles = parsedRoles,
         createdAt = createdAt
     )
@@ -40,6 +42,8 @@ fun UserProfile.toEntity(): UserProfileEntity = UserProfileEntity(
     id = 1,
     username = username,
     googleEmail = googleEmail,
+    avatarPath = avatarPath,
+    isSignedIn = isSignedIn,
     rolesCsv = roles.joinToString(",") { it.name },
     createdAt = createdAt
 )

@@ -16,4 +16,10 @@ interface UserProfileDao {
 
     @Upsert
     suspend fun upsert(profile: UserProfileEntity)
+
+    @Query("UPDATE user_profile SET isSignedIn = :signedIn WHERE id = 1")
+    suspend fun setSignedIn(signedIn: Boolean)
+
+    @Query("UPDATE user_profile SET avatarPath = :avatarPath WHERE id = 1")
+    suspend fun updateAvatarPath(avatarPath: String?)
 }

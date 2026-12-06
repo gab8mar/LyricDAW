@@ -1,7 +1,10 @@
 package com.lyricdaw.ui.studio
 
+import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -39,11 +43,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
@@ -57,8 +64,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,23 +94,31 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyricdaw.core.audio.sfx.SoundEffectPreset
 import com.lyricdaw.core.audio.timing.MusicalTimeConverter
 import com.lyricdaw.core.database.model.LyricBlock
 import com.lyricdaw.core.database.model.LyricTag
@@ -112,9 +128,24 @@ import com.lyricdaw.util.ShareHelper
 import com.lyricdaw.util.hasRecordAudioPermission
 import com.lyricdaw.util.rememberRecordAudioPermissionRequester
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+private val CHANNEL_PALETTE = listOf(
+    Color(0xFF0EA5E9), // Canal 1: Sky Cyan
+    Color(0xFFF59E0B), // Canal 2: Amber
+    Color(0xFF10B981), // Canal 3: Emerald
+    Color(0xFF8B5CF6), // Canal 4: Violet
+    Color(0xFFF43F5E), // Canal 5: Rose
+    Color(0xFFF97316), // Canal 6: Orange
+    Color(0xFF14B8A6), // Canal 7: Teal
+    Color(0xFF84CC16)  // Canal 8: Lime
+)
+
+private fun channelColorFor(index: Int): Color =
+    CHANNEL_PALETTE[index % CHANNEL_PALETTE.size]
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,6 +157,9 @@ fun StudioScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val composerFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var pendingPermissionAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberRecordAudioPermissionRequester { granted ->
@@ -152,6 +186,47 @@ fun StudioScreen(
         }
     }
 
+    var speechFallbackStartMs by remember { mutableLongStateOf(0L) }
+    val speechFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val recognized = matches?.firstOrNull()?.trim().orEmpty()
+            if (recognized.isNotEmpty()) {
+                viewModel.onIntent(StudioIntent.AddDictatedLyric(recognized, speechFallbackStartMs))
+            }
+        }
+    }
+
+    fun launchSpeechDictation() {
+        withAudioPermission {
+            if (viewModel.isDirectSpeechAvailable()) {
+                viewModel.onIntent(StudioIntent.StartSpeechDictation)
+            } else {
+                speechFallbackStartMs = viewModel.currentPlayheadMs()
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Canta o dicta tu verso...")
+                }
+                val launched = runCatching {
+                    speechFallbackLauncher.launch(intent)
+                }.isSuccess
+                if (!launched) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            "Instala o habilita la app de Google / Reconocimiento de voz para usar el dictado"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     var pendingMp4ImageUri by remember { mutableStateOf<Uri?>(null) }
     val saveAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("audio/wav")
@@ -165,6 +240,13 @@ fun StudioScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.onIntent(StudioIntent.SaveMp4VideoLocal(pendingMp4ImageUri, uri))
+        }
+    }
+
+    LaunchedEffect(state.focusComposerTrigger) {
+        if (state.focusComposerTrigger > 0) {
+            composerFocusRequester.requestFocus()
+            keyboardController?.show()
         }
     }
 
@@ -227,11 +309,11 @@ fun StudioScreen(
                         )
                     }
                     IconButton(
-                        onClick = { importAudioLauncher.launch(arrayOf("audio/*")) }
+                        onClick = { viewModel.onIntent(StudioIntent.OpenAddLayerMenu) }
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AudioFile,
-                            contentDescription = "Importar pista de audio"
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Añadir pista, SFX, voz o texto"
                         )
                     }
                     IconButton(
@@ -242,7 +324,7 @@ fun StudioScreen(
                             contentDescription = "Compartir o exportar"
                         )
                     }
-                    // Top-right compact editable BPM & Key badge
+                    // Top-right compact editable BPM & Key pill
                     state.project?.let { proj ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -287,15 +369,14 @@ fun StudioScreen(
             BottomLyricComposerBar(
                 text = state.composerText,
                 isListeningSpeech = state.isListeningSpeech,
+                focusRequester = composerFocusRequester,
                 onTextChange = { viewModel.onIntent(StudioIntent.UpdateComposerText(it)) },
                 onSubmit = { viewModel.onIntent(StudioIntent.SubmitLyricLine) },
                 onToggleSpeech = {
                     if (state.isListeningSpeech) {
                         viewModel.onIntent(StudioIntent.StopSpeechDictation)
                     } else {
-                        withAudioPermission {
-                            viewModel.onIntent(StudioIntent.StartSpeechDictation)
-                        }
+                        launchSpeechDictation()
                     }
                 }
             )
@@ -315,6 +396,7 @@ fun StudioScreen(
                     onVolumeChange = { id, db -> viewModel.onIntent(StudioIntent.SetTrackVolume(id, db)) },
                     onAnalyze = { viewModel.onIntent(StudioIntent.AnalyzeTrack(it)) },
                     onDelete = { viewModel.onIntent(StudioIntent.DeleteTrack(it)) },
+                    onOpenAddMenu = { viewModel.onIntent(StudioIntent.OpenAddLayerMenu) },
                     modifier = Modifier
                         .width(260.dp)
                         .fillMaxHeight()
@@ -330,12 +412,12 @@ fun StudioScreen(
                         },
                         onZoomChange = { viewModel.onIntent(StudioIntent.SetZoom(it)) },
                         onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) },
-                        onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) }
+                        onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) },
+                        onOpenAddMenu = { viewModel.onIntent(StudioIntent.OpenAddLayerMenu) }
                     )
                     StudioTimelineSection(
                         state = state,
                         onIntent = viewModel::onIntent,
-                        onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -355,16 +437,45 @@ fun StudioScreen(
                     },
                     onZoomChange = { viewModel.onIntent(StudioIntent.SetZoom(it)) },
                     onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) },
-                    onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) }
+                    onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) },
+                    onOpenAddMenu = { viewModel.onIntent(StudioIntent.OpenAddLayerMenu) }
                 )
                 StudioTimelineSection(
                     state = state,
                     onIntent = viewModel::onIntent,
-                    onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
+    }
+
+    if (state.showAddLayerMenu) {
+        AddToTimelineDialog(
+            onDismiss = { viewModel.onIntent(StudioIntent.DismissAddLayerMenu) },
+            onAddAudioTrack = {
+                viewModel.onIntent(StudioIntent.DismissAddLayerMenu)
+                importAudioLauncher.launch(arrayOf("audio/*"))
+            },
+            onAddSfx = {
+                viewModel.onIntent(StudioIntent.OpenSfxDialog)
+            },
+            onRecordVoice = {
+                viewModel.onIntent(StudioIntent.DismissAddLayerMenu)
+                withAudioPermission { viewModel.onIntent(StudioIntent.ToggleRecord) }
+            },
+            onAddText = {
+                viewModel.onIntent(StudioIntent.FocusLyricComposer)
+            }
+        )
+    }
+
+    if (state.showSfxDialog) {
+        SoundEffectsBankDialog(
+            onDismiss = { viewModel.onIntent(StudioIntent.DismissSfxDialog) },
+            onSelectPreset = { preset ->
+                viewModel.onIntent(StudioIntent.AddSoundEffect(preset))
+            }
+        )
     }
 
     val editing = state.editingBlock
@@ -418,7 +529,8 @@ private fun TransportBar(
     onToggleRecord: () -> Unit,
     onZoomChange: (Float) -> Unit,
     onGridSnapChange: (GridSnap) -> Unit,
-    onResegmentLyrics: () -> Unit
+    onResegmentLyrics: () -> Unit,
+    onOpenAddMenu: () -> Unit
 ) {
     val project = state.project
     val barBeatText = remember(state.playheadMs, project?.bpm, project?.timeSignature) {
@@ -504,6 +616,19 @@ private fun TransportBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
+                FilledTonalButton(
+                    onClick = onOpenAddMenu,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Añadir", style = MaterialTheme.typography.labelSmall)
+                }
                 Text(
                     text = "Rejilla:",
                     style = MaterialTheme.typography.labelSmall,
@@ -565,7 +690,6 @@ private fun MasterVuMeter(
 private fun StudioTimelineSection(
     state: StudioUiState,
     onIntent: (StudioIntent) -> Unit,
-    onImportAudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val project = state.project
@@ -614,13 +738,19 @@ private fun StudioTimelineSection(
                     modifier = Modifier.padding(12.dp)
                 ) {
                     Text(
-                        text = "Puedes escribir ya abajo. Cuando agregues la pista, las estrofas se alinean al BPM y tono detectados.",
+                        text = "Usa + Añadir para sumar pistas, efectos de sonido, grabación de voz o texto.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(onClick = onImportAudio) {
-                        Text("Agregar pista")
+                    FilledTonalButton(onClick = { onIntent(StudioIntent.OpenAddLayerMenu) }) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Añadir")
                     }
                 }
             }
@@ -645,8 +775,10 @@ private fun StudioTimelineSection(
                             .height(32.dp)
                     )
 
-                    state.tracks.forEach { loaded ->
+                    state.tracks.forEachIndexed { index, loaded ->
                         AudioTrackLane(
+                            channelNumber = index + 1,
+                            channelColor = channelColorFor(index),
                             loaded = loaded,
                             dpPerSecond = dpPerSecond,
                             onToggleMute = { onIntent(StudioIntent.ToggleMute(loaded.track.id)) },
@@ -730,6 +862,8 @@ private fun TimelineRuler(
 
 @Composable
 private fun AudioTrackLane(
+    channelNumber: Int,
+    channelColor: Color,
     loaded: LoadedTrackUi,
     dpPerSecond: Float,
     onToggleMute: () -> Unit,
@@ -737,77 +871,101 @@ private fun AudioTrackLane(
     onAnalyze: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val waveColor = MaterialTheme.colorScheme.primary
-    val trackBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+    val trackBg = channelColor.copy(alpha = 0.08f)
     val startOffsetDp = ((loaded.track.startOffsetMs / 1000f) * dpPerSecond).dp
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(trackBg)
-            .padding(vertical = 6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 8.dp)
-        ) {
-            Text(
-                text = loaded.track.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium
-            )
-            TextButton(onClick = onToggleMute, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text(
-                    text = "M",
-                    color = if (loaded.track.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            TextButton(onClick = onToggleSolo, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text(
-                    text = "S",
-                    color = if (loaded.track.isSolo) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = onAnalyze, modifier = Modifier.size(28.dp)) {
-                Icon(
-                    imageVector = Icons.Default.AutoFixHigh,
-                    contentDescription = "Analizar BPM y tono",
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Eliminar pista",
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
+        // Left vertical channel color bar
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
+                .width(5.dp)
+                .height(106.dp)
+                .background(channelColor)
+        )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 4.dp)
         ) {
-            Canvas(
-                modifier = Modifier
-                    .padding(start = startOffsetDp)
-                    .fillMaxSize()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 8.dp)
             ) {
-                val peaks = loaded.waveform
-                if (peaks.isNotEmpty()) {
-                    val midY = size.height / 2f
-                    val stepX = size.width / peaks.size.toFloat()
-                    peaks.forEachIndexed { idx, amp ->
-                        val barH = (amp.coerceIn(0f, 1f) * midY * 0.9f).coerceAtLeast(2f)
-                        val x = idx * stepX
-                        drawLine(
-                            color = waveColor,
-                            start = Offset(x, midY - barH),
-                            end = Offset(x, midY + barH),
-                            strokeWidth = max(1.5f, stepX * 0.65f)
-                        )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = channelColor
+                ) {
+                    Text(
+                        text = "#$channelNumber",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = loaded.track.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(onClick = onToggleMute, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text(
+                        text = "M",
+                        color = if (loaded.track.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = onToggleSolo, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text(
+                        text = "S",
+                        color = if (loaded.track.isSolo) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onAnalyze, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = "Analizar BPM y tono",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Eliminar pista",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .padding(start = startOffsetDp)
+                        .fillMaxSize()
+                ) {
+                    val peaks = loaded.waveform
+                    if (peaks.isNotEmpty()) {
+                        val midY = size.height / 2f
+                        val stepX = size.width / peaks.size.toFloat()
+                        peaks.forEachIndexed { idx, amp ->
+                            val barH = (amp.coerceIn(0f, 1f) * midY * 0.9f).coerceAtLeast(2f)
+                            val x = idx * stepX
+                            drawLine(
+                                color = channelColor,
+                                start = Offset(x, midY - barH),
+                                end = Offset(x, midY + barH),
+                                strokeWidth = max(1.5f, stepX * 0.65f)
+                            )
+                        }
                     }
                 }
             }
@@ -914,6 +1072,7 @@ private fun LyricTimelineLane(
 private fun BottomLyricComposerBar(
     text: String,
     isListeningSpeech: Boolean,
+    focusRequester: FocusRequester,
     onTextChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onToggleSpeech: () -> Unit
@@ -938,7 +1097,9 @@ private fun BottomLyricComposerBar(
                 maxLines = 3,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSubmit() }),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
             )
             FilledTonalIconButton(
                 onClick = onToggleSpeech,
@@ -977,6 +1138,7 @@ private fun TrackMixerSidebar(
     onVolumeChange: (String, Float) -> Unit,
     onAnalyze: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onOpenAddMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(tonalElevation = 1.dp, modifier = modifier) {
@@ -985,24 +1147,49 @@ private fun TrackMixerSidebar(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Text(
-                    text = "Mezclador de pistas",
-                    style = MaterialTheme.typography.titleSmall
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Canales (${tracks.size})",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    IconButton(onClick = onOpenAddMenu) {
+                        Icon(Icons.Default.Add, contentDescription = "Añadir")
+                    }
+                }
             }
-            items(tracks, key = { it.track.id }) { item ->
+            itemsIndexed(tracks, key = { _, item -> item.track.id }) { index, item ->
+                val color = channelColorFor(index)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
                     tonalElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = item.track.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(shape = RoundedCornerShape(4.dp), color = color) {
+                                Text(
+                                    text = "#${index + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                            Text(
+                                text = item.track.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
                             text = "Volumen: ${item.track.volumeDb.roundToInt()} dB",
                             style = MaterialTheme.typography.labelSmall
@@ -1035,6 +1222,158 @@ private fun TrackMixerSidebar(
             }
         }
     }
+}
+
+@Composable
+private fun AddToTimelineDialog(
+    onDismiss: () -> Unit,
+    onAddAudioTrack: () -> Unit,
+    onAddSfx: () -> Unit,
+    onRecordVoice: () -> Unit,
+    onAddText: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("¿Qué deseas añadir?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AddChoiceRow(
+                    icon = Icons.Default.AudioFile,
+                    title = "Pista de audio",
+                    subtitle = "Importa .mp3, .wav, .m4a y detecta BPM/tono",
+                    onClick = onAddAudioTrack
+                )
+                AddChoiceRow(
+                    icon = Icons.Default.Cloud,
+                    title = "Efecto de sonido (Nube SFX)",
+                    subtitle = "Claps, 808, risers, lluvia, vinilo y más",
+                    onClick = onAddSfx
+                )
+                AddChoiceRow(
+                    icon = Icons.Default.Mic,
+                    title = "Grabación de voz",
+                    subtitle = "Graba en tiempo real sobre las pistas",
+                    onClick = onRecordVoice
+                )
+                AddChoiceRow(
+                    icon = Icons.Default.EditNote,
+                    title = "Texto / Estrofa",
+                    subtitle = "Abre el teclado y escribe directo al timeline",
+                    onClick = onAddText
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun AddChoiceRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundEffectsBankDialog(
+    onDismiss: () -> Unit,
+    onSelectPreset: (SoundEffectPreset) -> Unit
+) {
+    val grouped = remember { SoundEffectPreset.entries.groupBy { it.category } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("Nube de Efectos SFX")
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                grouped.forEach { (category, presets) ->
+                    Text(
+                        text = category,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    presets.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectPreset(preset) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = preset.displayName,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "${preset.durationMs} ms",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)

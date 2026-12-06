@@ -119,6 +119,13 @@ abstract class DatabaseModule {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `user_profile` ADD COLUMN `avatarPath` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `user_profile` ADD COLUMN `isSignedIn` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         @Provides
         @Singleton
         fun provideDatabase(@ApplicationContext context: Context): LyricDawDatabase =
@@ -127,7 +134,7 @@ abstract class DatabaseModule {
                 LyricDawDatabase::class.java,
                 "lyricdaw.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build()
 

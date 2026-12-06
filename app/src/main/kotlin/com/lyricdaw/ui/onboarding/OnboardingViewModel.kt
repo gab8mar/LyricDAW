@@ -29,6 +29,22 @@ class OnboardingViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(OnboardingUiState())
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            val existing = userStudioRepository.getProfile()
+            if (existing != null) {
+                _uiState.update {
+                    it.copy(
+                        selectedRoles = existing.roles,
+                        username = existing.username,
+                        linkGoogleAccount = !existing.googleEmail.isNullOrBlank(),
+                        googleEmail = existing.googleEmail.orEmpty()
+                    )
+                }
+            }
+        }
+    }
+
     fun toggleRole(role: CreatorRole) {
         _uiState.update { state ->
             val updated = if (role in state.selectedRoles) {

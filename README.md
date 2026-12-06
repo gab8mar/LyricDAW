@@ -15,28 +15,19 @@ Basada en **RFD-001** — Autor: **Gabriel Omar Parreño Delgado**.
 
 ## Funcionalidades Implementadas
 
-- **Perfil Inicial y Roles (`OnboardingScreen`):** Selección múltiple entre **Cantante**, **Compositor** y **Productor** (uno, varios o los tres), con nombre de usuario o enlace a cuenta Google.
+- **Perfil Inicial, Menú Lateral y Cambio de Cuenta:**
+  - Selección múltiple entre **Cantante**, **Compositor** y **Productor**, con nombre de usuario o enlace a cuenta Google.
+  - Menú lateral desplegable (`Drawer`) para ver/editar foto de perfil, nombre, roles, importar respaldos `.zip` o cerrar sesión/cambiar cuenta conservando todos tus proyectos locales.
 - **Estudios Virtuales con Aislamiento (`HomeScreen`):**
-  - Crea estudios virtuales, añade colaboradores en distintos roles y mantén proyectos estrictamente separados por estudio (más espacio **Personal** fuera de estudio).
-  - Lista agrupada por estudio, y menú por proyecto para **Mover de estudio**, **Copiar a estudio**, **Renombrar**, **Exportar (.zip)** o **Eliminar**.
+  - Botón `+ Estudio` para crear estudios virtuales y botón dedicado para **invitar colaboradores** con distintos puestos.
+  - Proyectos separados por estudio (+ espacio **Personal** fuera de estudio), con opciones para **Mover**, **Copiar**, **Renombrar**, **Exportar (.zip)** o **Eliminar**.
   - Creación rápida eligiendo estudio, nombre y pista opcional (puedes empezar a escribir antes de tener pista).
-- **Detector Automático de BPM y Tono (`AudioAnalyzer` en C++17):** Al importar una pista (`.mp3`, `.m4a`, `.wav`, `.aac`, `.ogg`, `.flac`), detecta BPM y tonalidad musical y alinea/segmenta automáticamente las estrofas ya escritas por ciclos musicales.
 - **Estudio Interactivo (`StudioScreen`):**
-  - Recuadro editable de **BPM y Tono** arriba a la derecha.
-  - **Recuadro inferior de composición:** abre el teclado y escribe; cada salto de línea (`Enter`) cierra la estrofa y espera el siguiente ciclo musical debajo de la pista. Incluye dictado de voz (`SpeechRecognizer`).
-  - Arrastre táctil libre o con rejilla (`1/4`, `1/8`, `Libre`), vúmetros, Mute/Solo, formas de onda y cabezal a 60 FPS.
-- **Compartir / Exportar Mezcla:** Guarda en local o comparte directamente por **WhatsApp / Apps** en formato **Audio (.wav)** o **Video (.mp4) con portada/imagen personalizada**.
-
----
-
-## Arquitectura Modular
-
-```text
-LyricDAW/
-├── :app             # Onboarding, Estudios Virtuales, HomeScreen, StudioScreen, ShareHelper
-├── :core:database   # Room v3 (UserProfile, VirtualStudio, StudioMember, Project, Track, LyricBlock)
-└── :core:audio      # Motor C++17 Oboe, DSP, AudioAnalyzer, AudioImporter, OfflineWavMixer, Mp4VideoExporter
-```
+  - Canales enumerados (`#1`, `#2`, `#3`...) y resaltados por color único con forma de onda.
+  - Botón **`+ Añadir`** para elegir entre **Pista de audio**, **Nube de Efectos de Sonido (SFX)** integrada offline, **Grabación de voz** o **Texto / Estrofa**.
+  - **Detector Automático de BPM y Tono (`AudioAnalyzer` en C++17):** segmenta automáticamente tus estrofas al importar pista y permite edición manual en la píldora superior derecha (`BPM · Tono`).
+  - **Recuadro inferior de composición:** cada salto de línea (`Enter`) cierra la estrofa y espera al siguiente ciclo. Dictado de voz con `SpeechRecognizer` (`<queries>` Android 11+ y respaldo por diálogo del sistema).
+- **Compartir / Exportar Mezcla:** Guarda en local o comparte directamente por **WhatsApp / Apps** en **Audio (.wav)** o **Video (.mp4) con portada/imagen personalizada**.
 
 ## Licencia
 

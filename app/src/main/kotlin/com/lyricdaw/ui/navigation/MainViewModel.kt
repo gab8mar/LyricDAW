@@ -24,7 +24,11 @@ class MainViewModel @Inject constructor(
 
     val startupState: StateFlow<StartupState> = userStudioRepository.observeProfile()
         .map { profile ->
-            if (profile == null) StartupState.NeedsOnboarding else StartupState.Ready(profile)
+            if (profile == null || !profile.isSignedIn) {
+                StartupState.NeedsOnboarding
+            } else {
+                StartupState.Ready(profile)
+            }
         }
         .stateIn(
             scope = viewModelScope,

@@ -22,6 +22,8 @@ data class HomeUiState(
     val isCreatingProject: Boolean = false,
     val showCreateDialog: Boolean = false,
     val showCreateStudioDialog: Boolean = false,
+    val showInviteDialog: Boolean = false,
+    val showEditProfileDialog: Boolean = false,
     val manageStudioId: String? = null,
     val renameTarget: Project? = null,
     val moveTarget: Project? = null,
@@ -50,12 +52,26 @@ sealed interface HomeIntent {
 
     data class OpenManageStudio(val studioId: String) : HomeIntent
     data object DismissManageStudio : HomeIntent
+    data object OpenInviteDialog : HomeIntent
+    data object DismissInviteDialog : HomeIntent
+    data class InviteUser(
+        val studioId: String?,
+        val newStudioName: String?,
+        val username: String,
+        val role: CreatorRole
+    ) : HomeIntent
     data class AddStudioMember(
         val studioId: String,
         val username: String,
         val role: CreatorRole
     ) : HomeIntent
     data class RemoveStudioMember(val memberId: String) : HomeIntent
+
+    data object OpenEditProfile : HomeIntent
+    data object DismissEditProfile : HomeIntent
+    data class UpdateProfile(val username: String, val roles: Set<CreatorRole>) : HomeIntent
+    data class UpdateProfilePhoto(val imageUri: Uri) : HomeIntent
+    data object SignOut : HomeIntent
 
     data class RequestRename(val project: Project) : HomeIntent
     data object DismissRenameDialog : HomeIntent

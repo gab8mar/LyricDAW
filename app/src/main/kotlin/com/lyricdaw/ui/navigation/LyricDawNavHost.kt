@@ -33,27 +33,16 @@ fun LyricDawNavHost(
             }
         }
 
-        StartupState.NeedsOnboarding,
+        StartupState.NeedsOnboarding -> {
+            OnboardingScreen(onFinished = {})
+        }
+
         is StartupState.Ready -> {
-            val startDestination = if (startupState is StartupState.NeedsOnboarding) {
-                ROUTE_ONBOARDING
-            } else {
-                ROUTE_HOME
-            }
             val navController = rememberNavController()
             NavHost(
                 navController = navController,
-                startDestination = startDestination
+                startDestination = ROUTE_HOME
             ) {
-                composable(ROUTE_ONBOARDING) {
-                    OnboardingScreen(
-                        onFinished = {
-                            navController.navigate(ROUTE_HOME) {
-                                popUpTo(ROUTE_ONBOARDING) { inclusive = true }
-                            }
-                        }
-                    )
-                }
                 composable(ROUTE_HOME) {
                     HomeScreen(
                         windowSizeClass = windowSizeClass,
@@ -76,6 +65,5 @@ fun LyricDawNavHost(
     }
 }
 
-private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_HOME = "home"
 private const val ROUTE_STUDIO = "studio/{projectId}"

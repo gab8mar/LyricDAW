@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Studio headphones headband arcing above the microphone -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:pathData="M28,51 C28,31 80,31 80,51" />
+
+    <!-- Left headphone cup -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M24,47 C22,47 21,49 21,51 L21,59 C21,61 22,63 24,63 L28,63 C30,63 31,61 31,59 L31,51 C31,49 30,47 28,47 Z" />
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M28,49 L30.5,49 L30.5,61 L28,61 Z" />
+
+    <!-- Right headphone cup -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M80,47 C78,47 77,49 77,51 L77,59 C77,61 78,63 80,63 L84,63 C86,63 87,61 87,59 L87,51 C87,49 86,47 84,47 Z" />
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M77.5,49 L80,49 L80,61 L77.5,61 Z" />
+
+    <!-- Condenser microphone body -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M54,36 C49,36 45,40 45,45 L45,56 C45,61 49,65 54,65 C59,65 63,61 63,56 L63,45 C63,40 59,36 54,36 Z" />
+
+    <!-- Subtle acoustic grille lines -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0F172A"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M49,44 L59,44 M49,49 L59,49 M49,54 L59,54" />
+
+    <!-- U-yoke mount & minimalist desk stand -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#94A3B8"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M39,53 C39,63 45,70 54,70 C63,70 69,63 69,53" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M54,70 L54,78 M44,78 L64,78" />
+</vector>

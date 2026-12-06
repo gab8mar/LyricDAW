@@ -2,6 +2,7 @@ package com.lyricdaw.ui.studio
 
 import android.net.Uri
 import com.lyricdaw.core.audio.TrackHandle
+import com.lyricdaw.core.audio.sfx.SoundEffectPreset
 import com.lyricdaw.core.database.model.LyricBlock
 import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.Track
@@ -61,6 +62,9 @@ data class StudioUiState(
     val editingBlock: LyricBlock? = null,
     val showBpmKeyDialog: Boolean = false,
     val showShareDialog: Boolean = false,
+    val showAddLayerMenu: Boolean = false,
+    val showSfxDialog: Boolean = false,
+    val focusComposerTrigger: Int = 0,
     val pendingShare: PendingShare? = null,
     val message: String? = null
 )
@@ -102,6 +106,14 @@ sealed interface StudioIntent {
     data class ShareMp4Video(val imageUri: Uri?) : StudioIntent
     data class SaveMp4VideoLocal(val imageUri: Uri?, val targetUri: Uri) : StudioIntent
     data object ShareHandled : StudioIntent
+
+    data object OpenAddLayerMenu : StudioIntent
+    data object DismissAddLayerMenu : StudioIntent
+    data object OpenSfxDialog : StudioIntent
+    data object DismissSfxDialog : StudioIntent
+    data class AddSoundEffect(val preset: SoundEffectPreset) : StudioIntent
+    data class AddDictatedLyric(val text: String, val startMs: Long) : StudioIntent
+    data object FocusLyricComposer : StudioIntent
 
     data class SetZoom(val dpPerSecond: Float) : StudioIntent
     data class SetGridSnap(val gridSnap: GridSnap) : StudioIntent

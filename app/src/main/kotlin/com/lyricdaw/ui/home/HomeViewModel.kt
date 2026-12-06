@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 
@@ -43,6 +44,8 @@ class HomeViewModel @Inject constructor(
         val isCreatingProject: Boolean = false,
         val showCreateDialog: Boolean = false,
         val showCreateStudioDialog: Boolean = false,
+        val showInviteDialog: Boolean = false,
+        val showEditProfileDialog: Boolean = false,
         val manageStudioId: String? = null,
         val renameTarget: Project? = null,
         val moveTarget: Project? = null,
@@ -68,6 +71,8 @@ class HomeViewModel @Inject constructor(
             isCreatingProject = local.isCreatingProject,
             showCreateDialog = local.showCreateDialog,
             showCreateStudioDialog = local.showCreateStudioDialog,
+            showInviteDialog = local.showInviteDialog,
+            showEditProfileDialog = local.showEditProfileDialog,
             manageStudioId = local.manageStudioId,
             renameTarget = local.renameTarget,
             moveTarget = local.moveTarget,
@@ -154,6 +159,38 @@ class HomeViewModel @Inject constructor(
                 localState.update { it.copy(manageStudioId = null) }
             }
 
+            HomeIntent.OpenInviteDialog -> {
+                localState.update { it.copy(showInviteDialog = true) }
+            }
+
+            HomeIntent.DismissInviteDialog -> {
+                localState.update { it.copy(showInviteDialog = false) }
+            }
+
+            is HomeIntent.InviteUser -> {
+                viewModelScope.launch {
+                    runCatching {
+                        val owner = uiState.value.profile?.username ?: "Creador"
+                        val targetStudioId = intent.studioId ?: userStudioRepository.createStudio(
+                            name = intent.newStudioName?.trim().orEmpty().ifEmpty { "Estudio Colaborativo" },
+                            ownerUsername = owner
+                        )
+                        userStudioRepository.addMember(targetStudioId, intent.username, intent.role)
+                    }.onSuccess {
+                        localState.update {
+                            it.copy(
+                                showInviteDialog = false,
+                                message = "Usuario invitado al estudio"
+                            )
+                        }
+                    }.onFailure { err ->
+                        localState.update {
+                            it.copy(message = err.message ?: "No se pudo invitar al usuario")
+                        }
+                    }
+                }
+            }
+
             is HomeIntent.AddStudioMember -> {
                 viewModelScope.launch {
                     runCatching {
@@ -169,6 +206,63 @@ class HomeViewModel @Inject constructor(
             is HomeIntent.RemoveStudioMember -> {
                 viewModelScope.launch {
                     userStudioRepository.removeMember(intent.memberId)
+                }
+            }
+
+            HomeIntent.OpenEditProfile -> {
+                localState.update { it.copy(showEditProfileDialog = true) }
+            }
+
+            HomeIntent.DismissEditProfile -> {
+                localState.update { it.copy(showEditProfileDialog = false) }
+            }
+
+            is HomeIntent.UpdateProfile -> {
+                viewModelScope.launch {
+                    runCatching {
+                        val currentEmail = uiState.value.profile?.googleEmail
+                        userStudioRepository.saveProfile(
+                            username = intent.username,
+                            googleEmail = currentEmail,
+                            roles = intent.roles
+                        )
+                    }.onSuccess {
+                        localState.update {
+                            it.copy(showEditProfileDialog = false, message = "Perfil actualizado")
+                        }
+                    }.onFailure { err ->
+                        localState.update {
+                            it.copy(message = err.message ?: "Error al actualizar perfil")
+                        }
+                    }
+                }
+            }
+
+            is HomeIntent.UpdateProfilePhoto -> {
+                viewModelScope.launch {
+                    runCatching {
+                        val oldPath = uiState.value.profile?.avatarPath
+                        val avatarFile = File(context.filesDir, "profile_avatar_${System.currentTimeMillis()}.jpg")
+                        withContext(Dispatchers.IO) {
+                            context.contentResolver.openInputStream(intent.imageUri)?.use { input ->
+                                avatarFile.outputStream().use { out -> input.copyTo(out) }
+                            } ?: throw IllegalStateException("No se pudo leer la imagen")
+                            if (!oldPath.isNullOrBlank()) {
+                                runCatching { File(oldPath).delete() }
+                            }
+                        }
+                        userStudioRepository.updateAvatar(avatarFile.absolutePath)
+                    }.onSuccess {
+                        localState.update { it.copy(message = "Foto de perfil actualizada") }
+                    }.onFailure { err ->
+                        localState.update { it.copy(message = err.message ?: "No se pudo cambiar la foto") }
+                    }
+                }
+            }
+
+            HomeIntent.SignOut -> {
+                viewModelScope.launch {
+                    userStudioRepository.signOut()
                 }
             }
 

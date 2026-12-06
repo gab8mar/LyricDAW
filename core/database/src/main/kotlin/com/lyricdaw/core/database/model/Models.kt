@@ -90,6 +90,8 @@ enum class CreatorRole(val displayName: String) {
 data class UserProfile(
     val username: String,
     val googleEmail: String? = null,
+    val avatarPath: String? = null,
+    val isSignedIn: Boolean = true,
     val roles: Set<CreatorRole>,
     val createdAt: Long
 ) {

@@ -13,6 +13,8 @@ interface UserStudioRepository {
         googleEmail: String? = null,
         roles: Set<CreatorRole>
     )
+    suspend fun updateAvatar(avatarPath: String?)
+    suspend fun signOut()
 
     fun observeStudios(): Flow<List<VirtualStudioWithMembers>>
     suspend fun createStudio(name: String, ownerUsername: String): String

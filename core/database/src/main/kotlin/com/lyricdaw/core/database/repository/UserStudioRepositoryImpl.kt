@@ -39,10 +39,20 @@ class UserStudioRepositoryImpl @Inject constructor(
         val profile = UserProfile(
             username = cleanName,
             googleEmail = googleEmail?.trim()?.takeIf { it.isNotEmpty() },
+            avatarPath = existing?.avatarPath,
+            isSignedIn = true,
             roles = roles,
             createdAt = existing?.createdAt ?: System.currentTimeMillis()
         )
         userProfileDao.upsert(profile.toEntity())
+    }
+
+    override suspend fun updateAvatar(avatarPath: String?) {
+        userProfileDao.updateAvatarPath(avatarPath)
+    }
+
+    override suspend fun signOut() {
+        userProfileDao.setSignedIn(false)
     }
 
     override fun observeStudios(): Flow<List<VirtualStudioWithMembers>> =

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lyricdaw.BuildConfig
 import com.lyricdaw.core.audio.AudioEngine
 import com.lyricdaw.core.audio.export.MixTrackInput
 import com.lyricdaw.core.audio.export.Mp4VideoExporter
@@ -17,6 +18,8 @@ import com.lyricdaw.core.database.repository.ProjectRepository
 import com.lyricdaw.core.database.repository.UserStudioRepository
 import com.lyricdaw.core.database.storage.ProjectFileStorage
 import com.lyricdaw.ui.studio.PendingShare
+import com.lyricdaw.util.AppUpdater
+import com.lyricdaw.util.UpdateInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +44,8 @@ class HomeViewModel @Inject constructor(
     private val fileStorage: ProjectFileStorage,
     private val audioImporter: AudioImporter,
     private val audioEngine: AudioEngine,
-    private val mp4VideoExporter: Mp4VideoExporter
+    private val mp4VideoExporter: Mp4VideoExporter,
+    private val appUpdater: AppUpdater
 ) : ViewModel() {
 
     private data class LocalState(
@@ -54,6 +58,14 @@ class HomeViewModel @Inject constructor(
         val showStudiosHubDialog: Boolean = false,
         val showInviteDialog: Boolean = false,
         val showEditProfileDialog: Boolean = false,
+        val showUpdateDialog: Boolean = false,
+        val showSupportDialog: Boolean = false,
+        val isCheckingUpdate: Boolean = false,
+        val isDownloadingUpdate: Boolean = false,
+        val updateProgress: Float = 0f,
+        val updateInfo: UpdateInfo? = null,
+        val updateError: String? = null,
+        val pendingInstallApk: File? = null,
         val manageStudioId: String? = null,
         val renameTarget: Project? = null,
         val moveTarget: Project? = null,
@@ -86,6 +98,14 @@ class HomeViewModel @Inject constructor(
             showStudiosHubDialog = local.showStudiosHubDialog,
             showInviteDialog = local.showInviteDialog,
             showEditProfileDialog = local.showEditProfileDialog,
+            showUpdateDialog = local.showUpdateDialog,
+            showSupportDialog = local.showSupportDialog,
+            isCheckingUpdate = local.isCheckingUpdate,
+            isDownloadingUpdate = local.isDownloadingUpdate,
+            updateProgress = local.updateProgress,
+            updateInfo = local.updateInfo,
+            updateError = local.updateError,
+            pendingInstallApk = local.pendingInstallApk,
             manageStudioId = local.manageStudioId,
             renameTarget = local.renameTarget,
             moveTarget = local.moveTarget,
@@ -281,6 +301,31 @@ class HomeViewModel @Inject constructor(
                 viewModelScope.launch {
                     userStudioRepository.signOut()
                 }
+            }
+
+            HomeIntent.OpenUpdateDialog -> {
+                localState.update { it.copy(showUpdateDialog = true, updateError = null) }
+                checkUpdates()
+            }
+
+            HomeIntent.DismissUpdateDialog -> {
+                localState.update { it.copy(showUpdateDialog = false) }
+            }
+
+            HomeIntent.CheckForUpdates -> checkUpdates()
+
+            HomeIntent.DownloadAndInstallUpdate -> downloadAndInstall()
+
+            HomeIntent.InstallApkHandled -> {
+                localState.update { it.copy(pendingInstallApk = null) }
+            }
+
+            HomeIntent.OpenSupportDialog -> {
+                localState.update { it.copy(showSupportDialog = true) }
+            }
+
+            HomeIntent.DismissSupportDialog -> {
+                localState.update { it.copy(showSupportDialog = false) }
             }
 
             is HomeIntent.RequestRename -> localState.update { it.copy(renameTarget = intent.project) }
@@ -603,6 +648,53 @@ class HomeViewModel @Inject constructor(
 
     private fun safeName(title: String?): String =
         (title ?: "LyricDAW").replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "LyricDAW" }
+
+    private fun checkUpdates() {
+        viewModelScope.launch {
+            localState.update { it.copy(isCheckingUpdate = true, updateError = null) }
+            appUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+                .onSuccess { info ->
+                    localState.update {
+                        it.copy(isCheckingUpdate = false, updateInfo = info)
+                    }
+                }
+                .onFailure { err ->
+                    localState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            updateError = err.message ?: "No se pudo consultar GitHub Releases"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun downloadAndInstall() {
+        val url = localState.value.updateInfo?.apkDownloadUrl ?: return
+        viewModelScope.launch {
+            localState.update {
+                it.copy(isDownloadingUpdate = true, updateProgress = 0f, updateError = null)
+            }
+            appUpdater.downloadApk(url) { progress ->
+                localState.update { it.copy(updateProgress = progress) }
+            }.onSuccess { apkFile ->
+                localState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateProgress = 1f,
+                        pendingInstallApk = apkFile
+                    )
+                }
+            }.onFailure { err ->
+                localState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateError = err.message ?: "Error al descargar la actualización"
+                    )
+                }
+            }
+        }
+    }
 
     private fun createProjectAndOpen(intent: HomeIntent.CreateProject) {
         viewModelScope.launch {

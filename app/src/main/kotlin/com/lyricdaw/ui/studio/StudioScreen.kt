@@ -819,7 +819,7 @@ private fun StudioTimelineSection(
 
     // Keep the phone viewport following the playhead while playing or recording
     LaunchedEffect(state.playheadMs, state.isPlaying, state.isRecording, pxPerSecond, viewportWidthPx) {
-        if ((state.isPlaying || state.isRecording) && viewportWidthPx > 0) {
+        if ((state.isPlaying || state.isRecording) && viewportWidthPx > 0 && horizontalScroll.maxValue > 0) {
             val playheadPx = (state.playheadMs / 1000f) * pxPerSecond
             val desiredScroll = (playheadPx - viewportWidthPx * 0.35f)
                 .roundToInt()
@@ -997,10 +997,11 @@ private fun TimelineRuler(
                 )
             }
     ) {
-        // Draw time markers every 2 seconds
+        // Draw time markers every 2 seconds (guard bounds so drawText never receives negative maxWidth)
         val totalSeconds = (totalDurationMs / 1000L).toInt()
         for (sec in 0..totalSeconds step 2) {
             val x = sec * pxPerSecond
+            if (x > size.width) break
             val m = sec / 60
             val s = sec % 60
             val timeStr = "%d:%02d".format(m, s)
@@ -1010,12 +1011,14 @@ private fun TimelineRuler(
                 end = Offset(x, size.height),
                 strokeWidth = 1.5f
             )
-            drawText(
-                textMeasurer = textMeasurer,
-                text = timeStr,
-                topLeft = Offset(x + 4f, 4f),
-                style = labelStyle
-            )
+            val measured = textMeasurer.measure(timeStr, style = labelStyle)
+            val textX = x + 4f
+            if (textX + measured.size.width <= size.width && 4f + measured.size.height <= size.height) {
+                drawText(
+                    textLayoutResult = measured,
+                    topLeft = Offset(textX, 4f)
+                )
+            }
         }
 
         if (project != null) {

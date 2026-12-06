@@ -7,6 +7,8 @@ import com.lyricdaw.core.database.model.TimeSignature
 import com.lyricdaw.core.database.model.UserProfile
 import com.lyricdaw.core.database.model.VirtualStudioWithMembers
 import com.lyricdaw.ui.studio.PendingShare
+import com.lyricdaw.util.UpdateInfo
+import java.io.File
 
 sealed interface StudioFilter {
     data object All : StudioFilter
@@ -28,6 +30,14 @@ data class HomeUiState(
     val showStudiosHubDialog: Boolean = false,
     val showInviteDialog: Boolean = false,
     val showEditProfileDialog: Boolean = false,
+    val showUpdateDialog: Boolean = false,
+    val showSupportDialog: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateProgress: Float = 0f,
+    val updateInfo: UpdateInfo? = null,
+    val updateError: String? = null,
+    val pendingInstallApk: File? = null,
     val manageStudioId: String? = null,
     val renameTarget: Project? = null,
     val moveTarget: Project? = null,
@@ -84,6 +94,14 @@ sealed interface HomeIntent {
     data class UpdateProfile(val username: String, val roles: Set<CreatorRole>) : HomeIntent
     data class UpdateProfilePhoto(val imageUri: Uri) : HomeIntent
     data object SignOut : HomeIntent
+
+    data object OpenUpdateDialog : HomeIntent
+    data object DismissUpdateDialog : HomeIntent
+    data object CheckForUpdates : HomeIntent
+    data object DownloadAndInstallUpdate : HomeIntent
+    data object InstallApkHandled : HomeIntent
+    data object OpenSupportDialog : HomeIntent
+    data object DismissSupportDialog : HomeIntent
 
     data class RequestRename(val project: Project) : HomeIntent
     data object DismissRenameDialog : HomeIntent

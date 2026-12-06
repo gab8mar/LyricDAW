@@ -1,5 +1,6 @@
 package com.lyricdaw.ui.home
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -101,13 +104,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyricdaw.BuildConfig
 import com.lyricdaw.R
 import com.lyricdaw.core.database.model.CreatorRole
 import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.TimeSignature
 import com.lyricdaw.core.database.model.UserProfile
 import com.lyricdaw.core.database.model.VirtualStudioWithMembers
+import com.lyricdaw.util.AppUpdater
 import com.lyricdaw.util.ShareHelper
+import com.lyricdaw.util.UpdateInfo
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -204,6 +210,19 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(state.pendingInstallApk) {
+        val apk = state.pendingInstallApk
+        if (apk != null) {
+            val installRes = AppUpdater(context).installApk(context, apk)
+            if (installRes.isFailure) {
+                snackbarHostState.showSnackbar(
+                    installRes.exceptionOrNull()?.message ?: "No se pudo abrir el instalador"
+                )
+            }
+            viewModel.onIntent(HomeIntent.InstallApkHandled)
+        }
+    }
+
     LaunchedEffect(state.message) {
         val msg = state.message
         if (msg != null) {
@@ -236,6 +255,14 @@ fun HomeScreen(
                             "application/x-zip-compressed"
                         )
                     )
+                },
+                onOpenUpdate = {
+                    coroutineScope.launch { drawerState.close() }
+                    viewModel.onIntent(HomeIntent.OpenUpdateDialog)
+                },
+                onOpenSupport = {
+                    coroutineScope.launch { drawerState.close() }
+                    viewModel.onIntent(HomeIntent.OpenSupportDialog)
                 },
                 onSignOut = {
                     coroutineScope.launch { drawerState.close() }
@@ -458,8 +485,10 @@ fun HomeScreen(
     }
 
     if (state.showStudiosHubDialog) {
+        val personalProjectsCount = state.projects.count { it.studioId == null }
         StudiosHubDialog(
             studios = state.studios,
+            personalProjectsCount = personalProjectsCount,
             onDismiss = { viewModel.onIntent(HomeIntent.DismissStudiosHub) },
             onCreateStudio = { name, isPublic ->
                 viewModel.onIntent(HomeIntent.CreateStudio(name, isPublic))
@@ -587,6 +616,34 @@ fun HomeScreen(
             }
         )
     }
+
+    if (state.showUpdateDialog) {
+        AppUpdateDialog(
+            currentVersion = BuildConfig.VERSION_NAME,
+            isChecking = state.isCheckingUpdate,
+            isDownloading = state.isDownloadingUpdate,
+            progress = state.updateProgress,
+            updateInfo = state.updateInfo,
+            errorMessage = state.updateError,
+            onDismiss = { viewModel.onIntent(HomeIntent.DismissUpdateDialog) },
+            onRetryCheck = { viewModel.onIntent(HomeIntent.CheckForUpdates) },
+            onDownloadAndInstall = { viewModel.onIntent(HomeIntent.DownloadAndInstallUpdate) }
+        )
+    }
+
+    if (state.showSupportDialog) {
+        SupportPatreonDialog(
+            onDismiss = { viewModel.onIntent(HomeIntent.DismissSupportDialog) },
+            onOpenPatreon = {
+                val intent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.patreon.com/c/gab8mar")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                runCatching { context.startActivity(intent) }
+                viewModel.onIntent(HomeIntent.DismissSupportDialog)
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -598,6 +655,8 @@ private fun ProfileDrawerSheet(
     onEditProfile: () -> Unit,
     onOpenStudios: () -> Unit,
     onImportBackup: () -> Unit,
+    onOpenUpdate: () -> Unit,
+    onOpenSupport: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val avatarBitmap = remember(profile?.avatarPath) {
@@ -694,6 +753,24 @@ private fun ProfileDrawerSheet(
             label = { Text("Importar respaldo (.zip)") },
             selected = false,
             onClick = onImportBackup
+        )
+        NavigationDrawerItem(
+            icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+            label = { Text("Actualizar") },
+            selected = false,
+            onClick = onOpenUpdate
+        )
+        NavigationDrawerItem(
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            label = { Text("Apóyame") },
+            selected = false,
+            onClick = onOpenSupport
         )
 
         Spacer(modifier = Modifier.weight(1f))
@@ -842,6 +919,13 @@ private fun StudioFilterRow(
         FilterChip(
             selected = activeFilter is StudioFilter.Personal,
             onClick = { onSelectFilter(StudioFilter.Personal) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
             label = { Text("Personal") }
         )
         studios.forEach { swm ->
@@ -1229,6 +1313,7 @@ private fun HomeProjectShareDialog(
 @Composable
 private fun StudiosHubDialog(
     studios: List<VirtualStudioWithMembers>,
+    personalProjectsCount: Int,
     onDismiss: () -> Unit,
     onCreateStudio: (name: String, isPublic: Boolean) -> Unit,
     onToggleVisibility: (studioId: String, isPublic: Boolean) -> Unit,
@@ -1265,7 +1350,7 @@ private fun StudiosHubDialog(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("Crear estudio rápido") },
+                    label = { Text("Crear estudio") },
                     placeholder = { Text("ej. Estudio Central") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1319,29 +1404,191 @@ private fun StudiosHubDialog(
                 HorizontalDivider()
 
                 Text(
-                    text = "Estudios Privados (${privateStudios.size})",
+                    text = "Estudios Privados (${privateStudios.size + 1})",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.secondary
                 )
-                if (privateStudios.isEmpty()) {
-                    Text(
-                        text = "Sin estudios privados. Aquí solo tú trabajas.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                // Default Personal space lives inside Estudios Privados
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Personal (Predeterminado)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "Solo tú trabajas aquí · $personalProjectsCount proyecto(s)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                privateStudios.forEach { swm ->
+                    StudioHubRow(
+                        swm = swm,
+                        onToggleVisibility = { onToggleVisibility(swm.studio.id, true) },
+                        onManageMembers = { onManageMembers(swm.studio.id) },
+                        onDelete = { onDeleteStudio(swm.studio.id) }
                     )
-                } else {
-                    privateStudios.forEach { swm ->
-                        StudioHubRow(
-                            swm = swm,
-                            onToggleVisibility = { onToggleVisibility(swm.studio.id, true) },
-                            onManageMembers = { onManageMembers(swm.studio.id) },
-                            onDelete = { onDeleteStudio(swm.studio.id) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun AppUpdateDialog(
+    currentVersion: String,
+    isChecking: Boolean,
+    isDownloading: Boolean,
+    progress: Float,
+    updateInfo: UpdateInfo?,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onRetryCheck: () -> Unit,
+    onDownloadAndInstall: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isDownloading) onDismiss() },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("Actualizar LyricDAW")
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Versión instalada: v$currentVersion",
+                    style = MaterialTheme.typography.labelLarge
+                )
+
+                if (isChecking) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Buscando la última versión en GitHub...")
+                    }
+                } else if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    OutlinedButton(onClick = onRetryCheck) {
+                        Text("Reintentar")
+                    }
+                } else if (updateInfo != null) {
+                    if (updateInfo.isUpdateAvailable) {
+                        Text(
+                            text = "¡Nueva versión disponible: ${updateInfo.latestTag}!",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (updateInfo.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = updateInfo.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isDownloading) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Descargando APK... ${(progress * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        } else if (updateInfo.apkDownloadUrl != null) {
+                            Button(
+                                onClick = onDownloadAndInstall,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Descargar e instalar ahora")
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Ya tienes la versión más reciente (${updateInfo.latestTag}).",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             }
         },
         confirmButton = {
+            TextButton(enabled = !isDownloading, onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun SupportPatreonDialog(
+    onDismiss: () -> Unit,
+    onOpenPatreon: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("Apoya a LyricDAW")
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "LyricDAW nació para que cualquier compositor pueda grabar, escribir y producir sus canciones sin bloqueos de pago ni límites de 3 días.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Es 100% gratuita, abierta y sin servidores de pago. Si te ayuda en tu música, puedes apoyar el desarrollo en Patreon.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onOpenPatreon) {
+                Text("Apoyar en Patreon")
+            }
+        },
+        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cerrar")
             }

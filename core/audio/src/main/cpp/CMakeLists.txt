@@ -19,6 +19,7 @@ add_library(
     SHARED
     jni_bridge.cpp
     AudioEngine.cpp
+    AudioAnalyzer.cpp
     Track.cpp
     WavIO.cpp
     dsp/Freeverb.cpp

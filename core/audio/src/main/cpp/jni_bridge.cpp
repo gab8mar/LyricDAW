@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "AudioAnalyzer.h"
 
 #include <jni.h>
 #include <string>
@@ -259,6 +260,36 @@ Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeGetTrackWaveform(
         env->SetFloatArrayRegion(result, 0, static_cast<jsize>(waveform.size()), waveform.data());
     }
     return result;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeAnalyzeAudioFile(
+    JNIEnv* env,
+    jclass,
+    jstring wavPath
+) {
+    const std::string path = jstringToStdString(env, wavPath);
+    if (path.empty()) {
+        return env->NewFloatArray(0);
+    }
+
+    const lyricdaw::AnalysisResult res = lyricdaw::analyzeWavFile(path);
+    if (!res.valid) {
+        return env->NewFloatArray(0);
+    }
+
+    const jfloat values[5] = {
+        static_cast<jfloat>(res.bpm),
+        static_cast<jfloat>(res.keyIndex),
+        res.isMinor ? 1.0f : 0.0f,
+        static_cast<jfloat>(res.durationMs),
+        static_cast<jfloat>(res.confidence)
+    };
+    jfloatArray out = env->NewFloatArray(5);
+    if (out) {
+        env->SetFloatArrayRegion(out, 0, 5, values);
+    }
+    return out;
 }
 
 } // extern "C"

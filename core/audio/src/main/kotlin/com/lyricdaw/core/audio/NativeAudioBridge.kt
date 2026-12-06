@@ -96,4 +96,7 @@ internal object NativeAudioBridge {
 
     @JvmStatic
     external fun nativeGetTrackWaveform(handle: Int, buckets: Int): FloatArray
+
+    @JvmStatic
+    external fun nativeAnalyzeAudioFile(wavPath: String): FloatArray
 }

@@ -1,5 +1,6 @@
 package com.lyricdaw.core.audio
 
+import com.lyricdaw.core.audio.analysis.AudioAnalysisResult
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -92,6 +93,7 @@ interface AudioEngine {
     fun currentPositionMs(): Long
     fun readPeakLevels(): PeakLevels
     fun computeWaveform(handle: TrackHandle, buckets: Int): FloatArray
+    fun analyzeWavFile(wavFile: File): AudioAnalysisResult?
 
     fun startRecording(outputFile: File): Boolean
     fun stopRecording(): RecordingResult?

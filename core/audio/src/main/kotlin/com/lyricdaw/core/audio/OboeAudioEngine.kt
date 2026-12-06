@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.lyricdaw.core.audio.analysis.AudioAnalysisResult
+import com.lyricdaw.core.audio.analysis.MusicalKeyFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,6 +162,12 @@ class OboeAudioEngine @Inject constructor(
     override fun computeWaveform(handle: TrackHandle, buckets: Int): FloatArray {
         if (!handle.isValid || buckets <= 0) return FloatArray(0)
         return NativeAudioBridge.nativeGetTrackWaveform(handle.value, buckets)
+    }
+
+    override fun analyzeWavFile(wavFile: File): AudioAnalysisResult? {
+        if (!wavFile.exists() || !wavFile.isFile) return null
+        val raw = NativeAudioBridge.nativeAnalyzeAudioFile(wavFile.absolutePath)
+        return MusicalKeyFormatter.fromNativeArray(raw)
     }
 
     override fun startRecording(outputFile: File): Boolean {

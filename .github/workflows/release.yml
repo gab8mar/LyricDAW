@@ -1,0 +1,59 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Direct APK Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build APK & Run Unit Tests
+        run: ./gradlew assembleDebug testDebugUnitTest --stacktrace
+
+      - name: Prepare Release APK
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "APK not found at $APK_PATH"
+            exit 1
+          fi
+          cp "$APK_PATH" "LyricDAW-${TAG_NAME}.apk"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "LyricDAW-${TAG_NAME}.apk" --clobber
+          else
+            gh release create "$TAG_NAME" "LyricDAW-${TAG_NAME}.apk" \
+              --title "LyricDAW ${TAG_NAME}" \
+              --notes "Instalación directa para Android (8.0+): descarga el archivo \`LyricDAW-${TAG_NAME}.apk\` de los assets de abajo y ábrelo en tu teléfono." \
+              --generate-notes
+          fi

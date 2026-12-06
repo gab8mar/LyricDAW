@@ -52,6 +52,8 @@ data class RecordingResult(
 )
 
 data class TrackFxParams(
+    val noiseReducerEnabled: Boolean = true,
+    val noiseReducerThresholdDb: Float = -38f,
     val eqLowDb: Float = 0f,
     val eqMidDb: Float = 0f,
     val eqHighDb: Float = 0f,
@@ -98,6 +100,7 @@ interface AudioEngine {
     fun startRecording(outputFile: File): Boolean
     fun stopRecording(): RecordingResult?
     fun setLatencyCompensationMs(latencyMs: Int)
+    fun setBluetoothLiveMode(enabled: Boolean)
     fun clearForcedRecording()
 
     fun onHostStart()

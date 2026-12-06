@@ -22,6 +22,7 @@ Track::Track(WavData wavData, int64_t offsetFrames, int32_t engineSampleRate)
       mOffsetFrames(offsetFrames),
       mReverb(static_cast<float>(std::max(8000, engineSampleRate))) {
     const float fs = static_cast<float>(mSampleRate);
+    mNoiseReducer.prepare(fs);
     mEq.prepare(fs);
     mCompressor.prepare(fs);
     mGainSmoother.prepare(fs, 10.0f);
@@ -48,6 +49,10 @@ void Track::setSolo(bool solo) noexcept {
 
 void Track::setOffsetFrames(int64_t offsetFrames) noexcept {
     mOffsetFrames.store(offsetFrames, std::memory_order_relaxed);
+}
+
+void Track::setNoiseReducer(bool enabled, float thresholdDb) noexcept {
+    mNoiseReducer.setParams(enabled, thresholdDb);
 }
 
 void Track::setEq(float lowDb, float midDb, float highDb) noexcept {
@@ -119,7 +124,8 @@ void Track::renderAdd(
         }
     }
 
-    // Per-track real-time DSP chain: 3-band EQ -> Compressor -> Freeverb
+    // Per-track real-time DSP chain: Noise Reducer -> 3-band EQ -> Compressor -> Freeverb
+    mNoiseReducer.process(scratchL, scratchR, numFrames);
     mEq.process(scratchL, scratchR, numFrames);
     mCompressor.process(scratchL, scratchR, numFrames);
     mReverb.process(scratchL, scratchR, numFrames);

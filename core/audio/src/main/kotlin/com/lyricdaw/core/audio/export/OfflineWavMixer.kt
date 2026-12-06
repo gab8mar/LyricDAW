@@ -25,7 +25,9 @@ data class MixTrackInput(
     val volumeDb: Float = 0f,
     val pan: Float = 0f,
     val isMuted: Boolean = false,
-    val isSolo: Boolean = false
+    val isSolo: Boolean = false,
+    val noiseReducerEnabled: Boolean = true,
+    val noiseReducerThresholdDb: Float = -38f
 )
 
 object OfflineWavMixer {
@@ -83,11 +85,28 @@ object OfflineWavMixer {
                 val panR = sin(angle) * gain
 
                 val frames = wav.numFrames
+                val gateThresh = 10.0.pow(input.noiseReducerThresholdDb.coerceIn(-60f, -15f) / 20.0).toFloat()
+                var hpPrevX = 0f
+                var hpPrevY = 0f
+                var hpPrevXR = 0f
+                var hpPrevYR = 0f
+                var env = 0f
+                var gateGain = 1f
                 if (wav.channels == 1) {
                     for (i in 0 until frames) {
                         val dst = offsetFrames + i
                         if (dst in 0 until totalFrames) {
-                            val s = wav.samples[i] / 32768f
+                            var s = wav.samples[i] / 32768f
+                            if (input.noiseReducerEnabled) {
+                                val hp = s - hpPrevX + 0.988f * hpPrevY
+                                hpPrevX = s
+                                hpPrevY = hp
+                                val absS = kotlin.math.abs(hp)
+                                env = if (absS > env) 0.9f * env + 0.1f * absS else 0.999f * env + 0.001f * absS
+                                val target = if (env < gateThresh) 0.02f else 1f
+                                gateGain = 0.995f * gateGain + 0.005f * target
+                                s = hp * gateGain
+                            }
                             mixL[dst] += s * panL
                             mixR[dst] += s * panR
                         }
@@ -96,8 +115,22 @@ object OfflineWavMixer {
                     for (i in 0 until frames) {
                         val dst = offsetFrames + i
                         if (dst in 0 until totalFrames) {
-                            val sL = wav.samples[i * 2] / 32768f
-                            val sR = wav.samples[i * 2 + 1] / 32768f
+                            var sL = wav.samples[i * 2] / 32768f
+                            var sR = wav.samples[i * 2 + 1] / 32768f
+                            if (input.noiseReducerEnabled) {
+                                val hpL = sL - hpPrevX + 0.988f * hpPrevY
+                                hpPrevX = sL
+                                hpPrevY = hpL
+                                val hpR = sR - hpPrevXR + 0.988f * hpPrevYR
+                                hpPrevXR = sR
+                                hpPrevYR = hpR
+                                val absMax = max(kotlin.math.abs(hpL), kotlin.math.abs(hpR))
+                                env = if (absMax > env) 0.9f * env + 0.1f * absMax else 0.999f * env + 0.001f * absMax
+                                val target = if (env < gateThresh) 0.02f else 1f
+                                gateGain = 0.995f * gateGain + 0.005f * target
+                                sL = hpL * gateGain
+                                sR = hpR * gateGain
+                            }
                             mixL[dst] += sL * panL
                             mixR[dst] += sR * panR
                         }

@@ -36,6 +36,9 @@ internal object NativeAudioBridge {
     external fun nativeSetTrackOffsetMs(handle: Int, offsetMs: Long)
 
     @JvmStatic
+    external fun nativeSetTrackNoiseReducer(handle: Int, enabled: Boolean, thresholdDb: Float)
+
+    @JvmStatic
     external fun nativeSetTrackEq(handle: Int, lowDb: Float, midDb: Float, highDb: Float)
 
     @JvmStatic
@@ -90,6 +93,9 @@ internal object NativeAudioBridge {
 
     @JvmStatic
     external fun nativeSetLatencyCompensationMs(latencyMs: Int)
+
+    @JvmStatic
+    external fun nativeSetBluetoothLiveMode(enabled: Boolean)
 
     @JvmStatic
     external fun nativeGetSampleRate(): Int

@@ -4,6 +4,7 @@
 #include "dsp/Biquad.h"
 #include "dsp/Compressor.h"
 #include "dsp/Freeverb.h"
+#include "dsp/NoiseReducer.h"
 #include "dsp/SmoothedValue.h"
 
 #include <atomic>
@@ -22,6 +23,7 @@ public:
     void setSolo(bool solo) noexcept;
     void setOffsetFrames(int64_t offsetFrames) noexcept;
 
+    void setNoiseReducer(bool enabled, float thresholdDb) noexcept;
     void setEq(float lowDb, float midDb, float highDb) noexcept;
     void setCompressor(
         bool enabled,
@@ -71,6 +73,7 @@ private:
     std::atomic<int64_t> mOffsetFrames{0};
     std::atomic<float> mPeak{0.0f};
 
+    dsp::NoiseReducer mNoiseReducer;
     dsp::ThreeBandEq mEq;
     dsp::Compressor mCompressor;
     dsp::Freeverb mReverb;

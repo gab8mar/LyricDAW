@@ -12,33 +12,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF7DD3FC),
-    onPrimary = Color(0xFF003547),
-    primaryContainer = Color(0xFF004D66),
-    onPrimaryContainer = Color(0xFFC5EBFF),
-    secondary = Color(0xFFFBBF24),
-    onSecondary = Color(0xFF3E2D00),
-    background = Color(0xFF0F1419),
-    surface = Color(0xFF161D24),
-    surfaceVariant = Color(0xFF232D37)
+    primary = Color(0xFF34D399),
+    onPrimary = Color(0xFF003824),
+    primaryContainer = Color(0xFF065F46),
+    onPrimaryContainer = Color(0xFFD1FAE5),
+    secondary = Color(0xFF10B981),
+    onSecondary = Color(0xFF002114),
+    secondaryContainer = Color(0xFF064E3B),
+    onSecondaryContainer = Color(0xFFA7F3D0),
+    background = Color(0xFF0B1115),
+    surface = Color(0xFF111920),
+    surfaceVariant = Color(0xFF1B2731)
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF026688),
+    primary = Color(0xFF059669),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFC5EBFF),
-    onPrimaryContainer = Color(0xFF001F2A),
-    secondary = Color(0xFF9A6B00),
+    primaryContainer = Color(0xFFD1FAE5),
+    onPrimaryContainer = Color(0xFF022C22),
+    secondary = Color(0xFF047857),
     onSecondary = Color.White,
-    background = Color(0xFFF7FAFC),
+    secondaryContainer = Color(0xFFA7F3D0),
+    onSecondaryContainer = Color(0xFF064E3B),
+    background = Color(0xFFF4FAF7),
     surface = Color.White,
-    surfaceVariant = Color(0xFFE5EEF4)
+    surfaceVariant = Color(0xFFE3F2EC)
 )
 
 @Composable
 fun LyricDawTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {

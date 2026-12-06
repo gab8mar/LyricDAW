@@ -52,6 +52,7 @@ fun VirtualStudioEntity.toDomain(): VirtualStudio = VirtualStudio(
     id = id,
     name = name,
     ownerUsername = ownerUsername,
+    isPublic = isPublic,
     createdAt = createdAt
 )
 
@@ -59,6 +60,7 @@ fun VirtualStudio.toEntity(): VirtualStudioEntity = VirtualStudioEntity(
     id = id,
     name = name,
     ownerUsername = ownerUsername,
+    isPublic = isPublic,
     createdAt = createdAt
 )
 
@@ -67,6 +69,7 @@ fun StudioMemberEntity.toDomain(): StudioMember = StudioMember(
     studioId = studioId,
     username = username,
     role = CreatorRole.fromString(role) ?: CreatorRole.SONGWRITER,
+    canEdit = canEdit,
     addedAt = addedAt
 )
 
@@ -75,6 +78,7 @@ fun StudioMember.toEntity(): StudioMemberEntity = StudioMemberEntity(
     studioId = studioId,
     username = username,
     role = role.name,
+    canEdit = canEdit,
     addedAt = addedAt
 )
 

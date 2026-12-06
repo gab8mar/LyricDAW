@@ -65,7 +65,14 @@ data class ReverbConfig(
 )
 
 @Serializable
+data class NoiseReducerConfig(
+    val enabled: Boolean = true,
+    val thresholdDb: Float = -38f
+)
+
+@Serializable
 data class FxConfig(
+    val noiseReducer: NoiseReducerConfig = NoiseReducerConfig(),
     val eq: EqConfig = EqConfig(),
     val compressor: CompressorConfig = CompressorConfig(),
     val reverb: ReverbConfig = ReverbConfig()
@@ -105,6 +112,7 @@ data class VirtualStudio(
     val id: String,
     val name: String,
     val ownerUsername: String,
+    val isPublic: Boolean = true,
     val createdAt: Long
 )
 
@@ -113,6 +121,7 @@ data class StudioMember(
     val studioId: String,
     val username: String,
     val role: CreatorRole,
+    val canEdit: Boolean = true,
     val addedAt: Long
 )
 

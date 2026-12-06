@@ -60,7 +60,11 @@ class UserStudioRepositoryImpl @Inject constructor(
             list.map { it.toDomain() }
         }
 
-    override suspend fun createStudio(name: String, ownerUsername: String): String {
+    override suspend fun createStudio(
+        name: String,
+        ownerUsername: String,
+        isPublic: Boolean
+    ): String {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "El nombre del estudio no puede estar vacío" }
         val id = UUID.randomUUID().toString()
@@ -68,17 +72,27 @@ class UserStudioRepositoryImpl @Inject constructor(
             id = id,
             name = cleanName,
             ownerUsername = ownerUsername.trim().ifEmpty { "Creador" },
+            isPublic = isPublic,
             createdAt = System.currentTimeMillis()
         )
         virtualStudioDao.upsertStudio(studio.toEntity())
         return id
     }
 
+    override suspend fun setStudioVisibility(studioId: String, isPublic: Boolean) {
+        virtualStudioDao.setStudioVisibility(studioId, isPublic)
+    }
+
     override suspend fun deleteStudio(studioId: String) {
         virtualStudioDao.deleteStudioById(studioId)
     }
 
-    override suspend fun addMember(studioId: String, username: String, role: CreatorRole) {
+    override suspend fun addMember(
+        studioId: String,
+        username: String,
+        role: CreatorRole,
+        canEdit: Boolean
+    ) {
         val cleanUser = username.trim()
         require(cleanUser.isNotEmpty()) { "Ingresa el usuario del colaborador" }
         val member = StudioMember(
@@ -86,6 +100,7 @@ class UserStudioRepositoryImpl @Inject constructor(
             studioId = studioId,
             username = cleanUser,
             role = role,
+            canEdit = canEdit,
             addedAt = System.currentTimeMillis()
         )
         virtualStudioDao.upsertMember(member.toEntity())

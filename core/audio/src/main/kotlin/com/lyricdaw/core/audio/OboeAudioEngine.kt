@@ -100,6 +100,11 @@ class OboeAudioEngine @Inject constructor(
 
     override fun applyFx(handle: TrackHandle, fx: TrackFxParams) {
         if (!handle.isValid) return
+        NativeAudioBridge.nativeSetTrackNoiseReducer(
+            handle = handle.value,
+            enabled = fx.noiseReducerEnabled,
+            thresholdDb = fx.noiseReducerThresholdDb
+        )
         NativeAudioBridge.nativeSetTrackEq(
             handle = handle.value,
             lowDb = fx.eqLowDb,
@@ -209,6 +214,10 @@ class OboeAudioEngine @Inject constructor(
 
     override fun setLatencyCompensationMs(latencyMs: Int) {
         NativeAudioBridge.nativeSetLatencyCompensationMs(latencyMs)
+    }
+
+    override fun setBluetoothLiveMode(enabled: Boolean) {
+        NativeAudioBridge.nativeSetBluetoothLiveMode(enabled)
     }
 
     override fun clearForcedRecording() {

@@ -23,6 +23,7 @@ data class VirtualStudioEntity(
     @PrimaryKey val id: String,
     val name: String,
     val ownerUsername: String,
+    val isPublic: Boolean = true,
     val createdAt: Long
 )
 
@@ -45,6 +46,7 @@ data class StudioMemberEntity(
     val studioId: String,
     val username: String,
     val role: String,
+    val canEdit: Boolean = true,
     val addedAt: Long
 )
 

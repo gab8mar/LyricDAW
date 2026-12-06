@@ -21,6 +21,9 @@ interface VirtualStudioDao {
     @Query("DELETE FROM virtual_studios WHERE id = :studioId")
     suspend fun deleteStudioById(studioId: String)
 
+    @Query("UPDATE virtual_studios SET isPublic = :isPublic WHERE id = :studioId")
+    suspend fun setStudioVisibility(studioId: String, isPublic: Boolean)
+
     @Upsert
     suspend fun upsertMember(member: StudioMemberEntity)
 

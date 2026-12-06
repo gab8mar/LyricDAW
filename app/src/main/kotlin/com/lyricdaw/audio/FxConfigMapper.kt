@@ -4,6 +4,8 @@ import com.lyricdaw.core.audio.TrackFxParams
 import com.lyricdaw.core.database.model.FxConfig
 
 fun FxConfig.toTrackFxParams(): TrackFxParams = TrackFxParams(
+    noiseReducerEnabled = noiseReducer.enabled,
+    noiseReducerThresholdDb = noiseReducer.thresholdDb,
     eqLowDb = eq.lowGainDb,
     eqMidDb = eq.midGainDb,
     eqHighDb = eq.highGainDb,

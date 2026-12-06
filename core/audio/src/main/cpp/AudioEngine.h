@@ -51,6 +51,7 @@ public:
     void setTrackMute(int32_t handle, bool muted);
     void setTrackSolo(int32_t handle, bool solo);
     void setTrackOffsetMs(int32_t handle, int64_t offsetMs);
+    void setTrackNoiseReducer(int32_t handle, bool enabled, float thresholdDb);
     void setTrackEq(int32_t handle, float lowDb, float midDb, float highDb);
     void setTrackCompressor(
         int32_t handle,
@@ -84,6 +85,7 @@ public:
     int64_t stopRecording();
     bool isRecording() const noexcept { return mRecording.load(std::memory_order_acquire); }
     void setLatencyCompensationMs(int32_t ms) noexcept;
+    void setBluetoothLiveMode(bool enabled) noexcept;
 
     // oboe::AudioStreamDataCallback
     oboe::DataCallbackResult onAudioReady(
@@ -157,6 +159,7 @@ private:
     std::atomic<bool> mWriterRunning{false};
     std::atomic<int64_t> mRecordStartFrame{0};
     std::atomic<int32_t> mManualLatencyMs{0};
+    std::atomic<bool> mBluetoothLiveMode{false};
     std::atomic<uint64_t> mDroppedRecSamples{0};
     double mDetectedOutputLatencyMs = 0.0;
     double mDetectedInputLatencyMs = 0.0;

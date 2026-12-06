@@ -20,6 +20,8 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -42,36 +44,48 @@ class ProjectZipBackup @Inject constructor(
 
     suspend fun export(projectId: String, targetUri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val content = projectDao.getWithContent(projectId)?.toDomain(json)
-                ?: throw IllegalStateException("Project not found: $projectId")
-
-            val backup = content.toBackupDto()
-            val manifestBytes = json.encodeToString(backup).toByteArray(Charsets.UTF_8)
-
             val rawOut = contentResolver.openOutputStream(targetUri)
                 ?: throw IllegalStateException("Cannot open target URI for writing: $targetUri")
+            writeProjectZip(projectId, rawOut)
+        }
+    }
 
-            ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
-                zos.putNextEntry(ZipEntry(ProjectBackup.MANIFEST_ENTRY_NAME))
-                zos.write(manifestBytes)
-                zos.closeEntry()
+    suspend fun exportToFile(projectId: String, targetFile: File): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            targetFile.parentFile?.mkdirs()
+            FileOutputStream(targetFile).use { out ->
+                writeProjectZip(projectId, out)
+            }
+        }
+    }
 
-                val addedEntryNames = mutableSetOf<String>()
-                for (track in content.tracks) {
-                    val audioFile = runCatching {
-                        fileStorage.resolveRelative(projectId, track.filePath)
-                    }.getOrNull() ?: continue
-                    if (!audioFile.exists() || !audioFile.isFile) continue
+    private suspend fun writeProjectZip(projectId: String, rawOut: OutputStream) {
+        val content = projectDao.getWithContent(projectId)?.toDomain(json)
+            ?: throw IllegalStateException("Project not found: $projectId")
 
-                    val entryName = "${ProjectFileStorage.AUDIO_SUBDIR}/${audioFile.name}"
-                    if (!addedEntryNames.add(entryName)) continue
+        val backup = content.toBackupDto()
+        val manifestBytes = json.encodeToString(backup).toByteArray(Charsets.UTF_8)
 
-                    zos.putNextEntry(ZipEntry(entryName))
-                    audioFile.inputStream().buffered().use { input ->
-                        input.copyTo(zos)
-                    }
-                    zos.closeEntry()
+        ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
+            zos.putNextEntry(ZipEntry(ProjectBackup.MANIFEST_ENTRY_NAME))
+            zos.write(manifestBytes)
+            zos.closeEntry()
+
+            val addedEntryNames = mutableSetOf<String>()
+            for (track in content.tracks) {
+                val audioFile = runCatching {
+                    fileStorage.resolveRelative(projectId, track.filePath)
+                }.getOrNull() ?: continue
+                if (!audioFile.exists() || !audioFile.isFile) continue
+
+                val entryName = "${ProjectFileStorage.AUDIO_SUBDIR}/${audioFile.name}"
+                if (!addedEntryNames.add(entryName)) continue
+
+                zos.putNextEntry(ZipEntry(entryName))
+                audioFile.inputStream().buffered().use { input ->
+                    input.copyTo(zos)
                 }
+                zos.closeEntry()
             }
         }
     }

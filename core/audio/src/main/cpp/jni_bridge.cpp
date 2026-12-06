@@ -103,6 +103,21 @@ Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeSetTrackOffsetMs(
 }
 
 JNIEXPORT void JNICALL
+Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeSetTrackNoiseReducer(
+    JNIEnv*,
+    jclass,
+    jint handle,
+    jboolean enabled,
+    jfloat thresholdDb
+) {
+    AudioEngine::getInstance().setTrackNoiseReducer(
+        static_cast<int32_t>(handle),
+        enabled == JNI_TRUE,
+        static_cast<float>(thresholdDb)
+    );
+}
+
+JNIEXPORT void JNICALL
 Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeSetTrackEq(
     JNIEnv*,
     jclass,
@@ -237,6 +252,15 @@ Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeSetLatencyCompensationMs(
     jint latencyMs
 ) {
     AudioEngine::getInstance().setLatencyCompensationMs(static_cast<int32_t>(latencyMs));
+}
+
+JNIEXPORT void JNICALL
+Java_com_lyricdaw_core_audio_NativeAudioBridge_nativeSetBluetoothLiveMode(
+    JNIEnv*,
+    jclass,
+    jboolean enabled
+) {
+    AudioEngine::getInstance().setBluetoothLiveMode(enabled == JNI_TRUE);
 }
 
 JNIEXPORT jint JNICALL

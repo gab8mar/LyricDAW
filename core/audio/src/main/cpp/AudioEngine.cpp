@@ -232,6 +232,14 @@ void AudioEngine::setTrackOffsetMs(int32_t handle, int64_t offsetMs) {
     }
 }
 
+void AudioEngine::setTrackNoiseReducer(int32_t handle, bool enabled, float thresholdDb) {
+    if (handle < 0 || handle >= kMaxTracks) return;
+    std::lock_guard<std::mutex> lock(mControlMutex);
+    if (Track* t = mSlots[handle].load(std::memory_order_acquire)) {
+        t->setNoiseReducer(enabled, thresholdDb);
+    }
+}
+
 void AudioEngine::setTrackEq(int32_t handle, float lowDb, float midDb, float highDb) {
     if (handle < 0 || handle >= kMaxTracks) return;
     std::lock_guard<std::mutex> lock(mControlMutex);
@@ -320,6 +328,10 @@ void AudioEngine::setLatencyCompensationMs(int32_t ms) noexcept {
     mManualLatencyMs.store(std::clamp(ms, -250, 250), std::memory_order_relaxed);
 }
 
+void AudioEngine::setBluetoothLiveMode(bool enabled) noexcept {
+    mBluetoothLiveMode.store(enabled, std::memory_order_release);
+}
+
 bool AudioEngine::startRecording(const std::string& outputPath) {
     std::lock_guard<std::mutex> lock(mControlMutex);
     if (mRecording.load(std::memory_order_acquire)) {
@@ -342,15 +354,16 @@ bool AudioEngine::startRecording(const std::string& outputPath) {
         return false;
     }
 
+    const bool btLive = mBluetoothLiveMode.load(std::memory_order_acquire);
     oboe::AudioStreamBuilder inBuilder;
     inBuilder.setDirection(oboe::Direction::Input)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
+        ->setSharingMode(btLive ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::I16)
         ->setChannelCount(oboe::ChannelCount::Mono)
         ->setSampleRate(sampleRate)
         ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
-        ->setInputPreset(oboe::InputPreset::Generic)
+        ->setInputPreset(btLive ? oboe::InputPreset::VoiceCommunication : oboe::InputPreset::Generic)
         ->setDataCallback(&mInputCallback)
         ->setErrorCallback(&mInputCallback);
 

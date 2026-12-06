@@ -13,21 +13,19 @@ Basada en **RFD-001** — Autor: **Gabriel Omar Parreño Delgado**.
 
 ---
 
-## Funcionalidades Implementadas
+## Funcionalidades Implementadas (`v0.5.0`)
 
-- **Perfil Inicial, Menú Lateral y Cambio de Cuenta:**
-  - Selección múltiple entre **Cantante**, **Compositor** y **Productor**, con nombre de usuario o enlace a cuenta Google.
-  - Menú lateral desplegable (`Drawer`) para ver/editar foto de perfil, nombre, roles, importar respaldos `.zip` o cerrar sesión/cambiar cuenta conservando todos tus proyectos locales.
-- **Estudios Virtuales con Aislamiento (`HomeScreen`):**
-  - Botón `+ Estudio` para crear estudios virtuales y botón dedicado para **invitar colaboradores** con distintos puestos.
-  - Proyectos separados por estudio (+ espacio **Personal** fuera de estudio), con opciones para **Mover**, **Copiar**, **Renombrar**, **Exportar (.zip)** o **Eliminar**.
-  - Creación rápida eligiendo estudio, nombre y pista opcional (puedes empezar a escribir antes de tener pista).
+- **Identidad Visual Verde Esmeralda:** Paleta moderna en verde esmeralda sobre fondo oscuro/claro de estudio e ícono adaptativo minimalista (micrófono con audífonos).
+- **Perfil, Menú Lateral y Estudios Públicos / Privados (`HomeScreen`):**
+  - Selección de roles (**Cantante**, **Compositor**, **Productor**), foto de perfil, usuario o enlace Google y cierre/cambio de cuenta conservando todos los proyectos locales.
+  - Apartado **Estudios** en el menú lateral (ícono de domo) para crear y administrar **Estudios Públicos** (colaborativos con permisos *Editar* / *Solo escuchar*) y **Estudios Privados** (solo tú).
+  - Menú **Compartir** en cada tarjeta de proyecto para enviar por WhatsApp/Apps o guardar en local como **proyecto (.zip)**, **audio (.wav)** o **video (.mp4) con imagen**.
 - **Estudio Interactivo (`StudioScreen`):**
-  - Canales enumerados (`#1`, `#2`, `#3`...) y resaltados por color único con forma de onda.
-  - Botón **`+ Añadir`** para elegir entre **Pista de audio**, **Nube de Efectos de Sonido (SFX)** integrada offline, **Grabación de voz** o **Texto / Estrofa**.
-  - **Detector Automático de BPM y Tono (`AudioAnalyzer` en C++17):** segmenta automáticamente tus estrofas al importar pista y permite edición manual en la píldora superior derecha (`BPM · Tono`).
-  - **Recuadro inferior de composición:** cada salto de línea (`Enter`) cierra la estrofa y espera al siguiente ciclo. Dictado de voz con `SpeechRecognizer` (`<queries>` Android 11+ y respaldo por diálogo del sistema).
-- **Compartir / Exportar Mezcla:** Guarda en local o comparte directamente por **WhatsApp / Apps** en **Audio (.wav)** o **Video (.mp4) con portada/imagen personalizada**.
+  - Barra de tiempos legible con línea vertical esmeralda arrastrable y auto-scroll siguiendo la reproducción.
+  - Bloques de letra estilo FL Studio: arrastra para mover, estira/encoge desde el borde derecho y mantén presionado (o toca) para editar texto, etiqueta o dividir.
+  - Pistas enumeradas por color: mantén presionado cualquier canal para volumen, paneo, **Eliminador de Ruido (85 Hz + puerta vocal)** y **Nube de Efectos de Voz**.
+  - **Modo Carro / Bluetooth en vivo (`Carro/BT`):** escucha la pista por Bluetooth en tu carro o audífonos mientras grabas tu voz encima con cancelación de eco y reductor de ruido.
+  - Botón **`+ Añadir`** con **Pista de audio** (auto BPM y tono), **Nube SFX**, **Nube de Efectos de Voz**, **Grabación de voz** y **Texto**, más dictado de voz con `SpeechRecognizer`.
 
 ## Licencia
 

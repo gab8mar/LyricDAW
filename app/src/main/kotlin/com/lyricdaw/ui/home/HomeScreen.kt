@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
@@ -35,13 +36,17 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -53,6 +58,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -68,6 +74,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -88,16 +95,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyricdaw.R
 import com.lyricdaw.core.database.model.CreatorRole
 import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.TimeSignature
 import com.lyricdaw.core.database.model.UserProfile
 import com.lyricdaw.core.database.model.VirtualStudioWithMembers
+import com.lyricdaw.util.ShareHelper
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -111,18 +121,44 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
-    var pendingExportProjectId by remember { mutableStateOf<String?>(null) }
 
-    val exportLauncher = rememberLauncherForActivityResult(
+    var pendingZipProjectId by remember { mutableStateOf<String?>(null) }
+    var pendingAudioProjectId by remember { mutableStateOf<String?>(null) }
+    var pendingMp4ProjectId by remember { mutableStateOf<String?>(null) }
+    var pendingMp4ImageUri by remember { mutableStateOf<Uri?>(null) }
+
+    val saveZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        val projectId = pendingExportProjectId
-        pendingExportProjectId = null
-        if (uri != null && projectId != null) {
-            viewModel.onIntent(HomeIntent.ExportProject(projectId, uri))
+        val pid = pendingZipProjectId
+        pendingZipProjectId = null
+        if (uri != null && pid != null) {
+            viewModel.onIntent(HomeIntent.SaveProjectZipLocal(pid, uri))
+        }
+    }
+
+    val saveAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/wav")
+    ) { uri ->
+        val pid = pendingAudioProjectId
+        pendingAudioProjectId = null
+        if (uri != null && pid != null) {
+            viewModel.onIntent(HomeIntent.SaveProjectAudioLocal(pid, uri))
+        }
+    }
+
+    val saveMp4Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri ->
+        val pid = pendingMp4ProjectId
+        val img = pendingMp4ImageUri
+        pendingMp4ProjectId = null
+        if (uri != null && pid != null) {
+            viewModel.onIntent(HomeIntent.SaveProjectMp4Local(pid, img, uri))
         }
     }
 
@@ -139,6 +175,24 @@ fun HomeScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.onIntent(HomeIntent.UpdateProfilePhoto(uri))
+        }
+    }
+
+    LaunchedEffect(state.pendingShare) {
+        val share = state.pendingShare
+        if (share != null) {
+            val res = ShareHelper.shareFile(
+                context = context,
+                file = share.file,
+                mimeType = share.mimeType,
+                chooserTitle = share.chooserTitle
+            )
+            if (res.isFailure) {
+                snackbarHostState.showSnackbar(
+                    res.exceptionOrNull()?.message ?: "No se pudo abrir el menú de compartir"
+                )
+            }
+            viewModel.onIntent(HomeIntent.ShareHandled)
         }
     }
 
@@ -163,10 +217,15 @@ fun HomeScreen(
         drawerContent = {
             ProfileDrawerSheet(
                 profile = state.profile,
+                studiosCount = state.studios.size,
                 onChangePhoto = { pickAvatarLauncher.launch(arrayOf("image/*")) },
                 onEditProfile = {
                     coroutineScope.launch { drawerState.close() }
                     viewModel.onIntent(HomeIntent.OpenEditProfile)
+                },
+                onOpenStudios = {
+                    coroutineScope.launch { drawerState.close() }
+                    viewModel.onIntent(HomeIntent.OpenStudiosHub)
                 },
                 onImportBackup = {
                     coroutineScope.launch { drawerState.close() }
@@ -319,12 +378,10 @@ fun HomeScreen(
                                                                         HomeIntent.RequestCopy(project)
                                                                     )
                                                                 },
-                                                                onExport = {
-                                                                    pendingExportProjectId = project.id
-                                                                    val safeTitle = project.title
-                                                                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                                                                        .ifBlank { "proyecto" }
-                                                                    exportLauncher.launch("$safeTitle.zip")
+                                                                onShare = {
+                                                                    viewModel.onIntent(
+                                                                        HomeIntent.RequestShare(project)
+                                                                    )
                                                                 },
                                                                 onDelete = {
                                                                     viewModel.onIntent(
@@ -353,12 +410,8 @@ fun HomeScreen(
                                                     onCopy = {
                                                         viewModel.onIntent(HomeIntent.RequestCopy(project))
                                                     },
-                                                    onExport = {
-                                                        pendingExportProjectId = project.id
-                                                        val safeTitle = project.title
-                                                            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                                                            .ifBlank { "proyecto" }
-                                                        exportLauncher.launch("$safeTitle.zip")
+                                                    onShare = {
+                                                        viewModel.onIntent(HomeIntent.RequestShare(project))
                                                     },
                                                     onDelete = {
                                                         viewModel.onIntent(HomeIntent.DeleteProject(project.id))
@@ -400,17 +453,39 @@ fun HomeScreen(
     if (state.showCreateStudioDialog) {
         CreateStudioDialog(
             onDismiss = { viewModel.onIntent(HomeIntent.DismissCreateStudioDialog) },
-            onCreate = { name -> viewModel.onIntent(HomeIntent.CreateStudio(name)) }
+            onCreate = { name, isPublic -> viewModel.onIntent(HomeIntent.CreateStudio(name, isPublic)) }
+        )
+    }
+
+    if (state.showStudiosHubDialog) {
+        StudiosHubDialog(
+            studios = state.studios,
+            onDismiss = { viewModel.onIntent(HomeIntent.DismissStudiosHub) },
+            onCreateStudio = { name, isPublic ->
+                viewModel.onIntent(HomeIntent.CreateStudio(name, isPublic))
+            },
+            onToggleVisibility = { id, isPublic ->
+                viewModel.onIntent(HomeIntent.SetStudioVisibility(id, isPublic))
+            },
+            onManageMembers = { id ->
+                viewModel.onIntent(HomeIntent.DismissStudiosHub)
+                viewModel.onIntent(HomeIntent.OpenManageStudio(id))
+            },
+            onDeleteStudio = { id ->
+                viewModel.onIntent(HomeIntent.DeleteStudio(id))
+            }
         )
     }
 
     if (state.showInviteDialog) {
         InviteCollaboratorDialog(
-            studios = state.studios,
+            studios = state.studios.filter { it.studio.isPublic },
             defaultStudioId = (state.activeFilter as? StudioFilter.Studio)?.studioId,
             onDismiss = { viewModel.onIntent(HomeIntent.DismissInviteDialog) },
-            onInvite = { studioId, newStudioName, username, role ->
-                viewModel.onIntent(HomeIntent.InviteUser(studioId, newStudioName, username, role))
+            onInvite = { studioId, newStudioName, username, role, canEdit ->
+                viewModel.onIntent(
+                    HomeIntent.InviteUser(studioId, newStudioName, username, role, canEdit)
+                )
             }
         )
     }
@@ -430,8 +505,13 @@ fun HomeScreen(
         ManageStudioDialog(
             studioWithMembers = manageStudio,
             onDismiss = { viewModel.onIntent(HomeIntent.DismissManageStudio) },
-            onAddMember = { username, role ->
-                viewModel.onIntent(HomeIntent.AddStudioMember(manageStudio.studio.id, username, role))
+            onToggleVisibility = { isPublic ->
+                viewModel.onIntent(HomeIntent.SetStudioVisibility(manageStudio.studio.id, isPublic))
+            },
+            onAddMember = { username, role, canEdit ->
+                viewModel.onIntent(
+                    HomeIntent.AddStudioMember(manageStudio.studio.id, username, role, canEdit)
+                )
             },
             onRemoveMember = { memberId ->
                 viewModel.onIntent(HomeIntent.RemoveStudioMember(memberId))
@@ -480,14 +560,43 @@ fun HomeScreen(
             }
         )
     }
+
+    val shareTarget = state.shareTarget
+    if (shareTarget != null) {
+        val safeTitle = shareTarget.title.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "LyricDAW" }
+        HomeProjectShareDialog(
+            project = shareTarget,
+            isExporting = state.isExporting,
+            errorMessage = state.exportError,
+            onDismiss = { viewModel.onIntent(HomeIntent.DismissShareDialog) },
+            onShareZip = { viewModel.onIntent(HomeIntent.ShareProjectZip(shareTarget.id)) },
+            onSaveZipLocal = {
+                pendingZipProjectId = shareTarget.id
+                saveZipLauncher.launch("$safeTitle.zip")
+            },
+            onShareAudio = { viewModel.onIntent(HomeIntent.ShareProjectAudio(shareTarget.id)) },
+            onSaveAudioLocal = {
+                pendingAudioProjectId = shareTarget.id
+                saveAudioLauncher.launch("$safeTitle.wav")
+            },
+            onShareMp4 = { imgUri -> viewModel.onIntent(HomeIntent.ShareProjectMp4(shareTarget.id, imgUri)) },
+            onSaveMp4Local = { imgUri ->
+                pendingMp4ProjectId = shareTarget.id
+                pendingMp4ImageUri = imgUri
+                saveMp4Launcher.launch("$safeTitle.mp4")
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProfileDrawerSheet(
     profile: UserProfile?,
+    studiosCount: Int,
     onChangePhoto: () -> Unit,
     onEditProfile: () -> Unit,
+    onOpenStudios: () -> Unit,
     onImportBackup: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -557,6 +666,18 @@ private fun ProfileDrawerSheet(
         HorizontalDivider()
 
         NavigationDrawerItem(
+            icon = {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_studio_dome),
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp)
+                )
+            },
+            label = { Text("Estudios ($studiosCount)") },
+            selected = false,
+            onClick = onOpenStudios
+        )
+        NavigationDrawerItem(
             icon = { Icon(Icons.Default.Edit, contentDescription = null) },
             label = { Text("Editar perfil y roles") },
             selected = false,
@@ -609,6 +730,7 @@ private fun ProfileDrawerSheet(
 private data class StudioSection(
     val id: String,
     val studioId: String?,
+    val isPublic: Boolean,
     val title: String,
     val subtitle: String,
     val projects: List<Project>
@@ -625,20 +747,29 @@ private fun buildStudioSections(
         list += StudioSection(
             id = "personal",
             studioId = null,
+            isPublic = false,
             title = "Personal (Fuera de estudio)",
             subtitle = "Solo visible para ti",
             projects = personalProjects
         )
         studios.forEach { swm ->
-            val membersDesc = if (swm.members.isEmpty()) {
-                "Sin colaboradores aún"
+            val visLabel = if (swm.studio.isPublic) "Público" else "Privado"
+            val membersDesc = if (!swm.studio.isPublic) {
+                "Estudio privado · Solo tú trabajas aquí"
+            } else if (swm.members.isEmpty()) {
+                "Estudio público · Sin colaboradores aún"
             } else {
-                swm.members.joinToString(", ") { "@${it.username} (${it.role.displayName})" }
+                val listText = swm.members.joinToString(", ") {
+                    val perm = if (it.canEdit) "Edita" else "Escucha"
+                    "@${it.username} (${it.role.displayName} · $perm)"
+                }
+                "$visLabel · $listText"
             }
             list += StudioSection(
                 id = swm.studio.id,
                 studioId = swm.studio.id,
-                title = swm.studio.name,
+                isPublic = swm.studio.isPublic,
+                title = "${swm.studio.name} [$visLabel]",
                 subtitle = membersDesc,
                 projects = projects.filter { it.studioId == swm.studio.id }
             )
@@ -650,6 +781,7 @@ private fun buildStudioSections(
         StudioSection(
             id = "personal",
             studioId = null,
+            isPublic = false,
             title = "Personal (Fuera de estudio)",
             subtitle = "Solo visible para ti",
             projects = projects.filter { it.studioId == null }
@@ -661,16 +793,23 @@ private fun buildStudioSections(
         if (swm == null) {
             emptyList()
         } else {
-            val membersDesc = if (swm.members.isEmpty()) {
-                "Solo tú (${swm.studio.ownerUsername})"
+            val visLabel = if (swm.studio.isPublic) "Público" else "Privado"
+            val membersDesc = if (!swm.studio.isPublic) {
+                "Privado · Solo tú (${swm.studio.ownerUsername})"
+            } else if (swm.members.isEmpty()) {
+                "Público · Solo tú (${swm.studio.ownerUsername})"
             } else {
-                swm.members.joinToString(", ") { "@${it.username} (${it.role.displayName})" }
+                swm.members.joinToString(", ") {
+                    val perm = if (it.canEdit) "Edita" else "Escucha"
+                    "@${it.username} (${it.role.displayName} · $perm)"
+                }
             }
             listOf(
                 StudioSection(
                     id = swm.studio.id,
                     studioId = swm.studio.id,
-                    title = swm.studio.name,
+                    isPublic = swm.studio.isPublic,
+                    title = "${swm.studio.name} [$visLabel]",
                     subtitle = membersDesc,
                     projects = projects.filter { it.studioId == swm.studio.id }
                 )
@@ -710,6 +849,13 @@ private fun StudioFilterRow(
             FilterChip(
                 selected = selected,
                 onClick = { onSelectFilter(StudioFilter.Studio(swm.studio.id)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (swm.studio.isPublic) Icons.Default.Public else Icons.Default.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
                 label = { Text(swm.studio.name) },
                 trailingIcon = if (selected) {
                     {
@@ -761,7 +907,7 @@ private fun StudioSectionHeader(
                         contentDescription = null,
                         modifier = Modifier.padding(end = 4.dp)
                     )
-                    Text("Equipo")
+                    Text(if (section.isPublic) "Equipo" else "Ajustes")
                 }
             }
         }
@@ -809,7 +955,7 @@ private fun ProjectCard(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
-    onExport: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -848,6 +994,13 @@ private fun ProjectCard(
                         onDismissRequest = { menuExpanded = false }
                     ) {
                         DropdownMenuItem(
+                            text = { Text("Compartir") },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Mover de estudio") },
                             onClick = {
                                 menuExpanded = false
@@ -866,13 +1019,6 @@ private fun ProjectCard(
                             onClick = {
                                 menuExpanded = false
                                 onRename()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Exportar (.zip)") },
-                            onClick = {
-                                menuExpanded = false
-                                onExport()
                             }
                         )
                         DropdownMenuItem(
@@ -903,6 +1049,359 @@ private fun ProjectCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeProjectShareDialog(
+    project: Project,
+    isExporting: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onShareZip: () -> Unit,
+    onSaveZipLocal: () -> Unit,
+    onShareAudio: () -> Unit,
+    onSaveAudioLocal: () -> Unit,
+    onShareMp4: (Uri?) -> Unit,
+    onSaveMp4Local: (Uri?) -> Unit
+) {
+    val context = LocalContext.current
+    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedImageName by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedImageUri = uri
+            selectedImageName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) cursor.getString(idx) else null
+                        } else null
+                    }
+            }.getOrNull() ?: "Imagen seleccionada"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isExporting) onDismiss() },
+        title = { Text("Compartir \"${project.title}\"") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                if (isExporting) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Preparando archivo para compartir...",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                Text("Proyecto completo (.zip)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !isExporting,
+                        onClick = onShareZip,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Compartir ZIP")
+                    }
+                    OutlinedButton(
+                        enabled = !isExporting,
+                        onClick = onSaveZipLocal,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Guardar ZIP")
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text("Mezcla de Audio (.wav)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !isExporting,
+                        onClick = onShareAudio,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("WhatsApp / Apps")
+                    }
+                    OutlinedButton(
+                        enabled = !isExporting,
+                        onClick = onSaveAudioLocal,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Guardar WAV")
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text("Video (.mp4) con Imagen", style = MaterialTheme.typography.titleSmall)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = selectedImageName ?: "Portada automática (o elige imagen)",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selectedImageUri != null) {
+                            IconButton(onClick = {
+                                selectedImageUri = null
+                                selectedImageName = null
+                            }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Quitar imagen")
+                            }
+                        } else {
+                            TextButton(
+                                enabled = !isExporting,
+                                onClick = { imagePicker.launch(arrayOf("image/*")) }
+                            ) {
+                                Text("Imagen")
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !isExporting,
+                        onClick = { onShareMp4(selectedImageUri) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Compartir MP4")
+                    }
+                    OutlinedButton(
+                        enabled = !isExporting,
+                        onClick = { onSaveMp4Local(selectedImageUri) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Guardar MP4")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !isExporting, onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun StudiosHubDialog(
+    studios: List<VirtualStudioWithMembers>,
+    onDismiss: () -> Unit,
+    onCreateStudio: (name: String, isPublic: Boolean) -> Unit,
+    onToggleVisibility: (studioId: String, isPublic: Boolean) -> Unit,
+    onManageMembers: (studioId: String) -> Unit,
+    onDeleteStudio: (studioId: String) -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    var newIsPublic by remember { mutableStateOf(true) }
+
+    val publicStudios = studios.filter { it.studio.isPublic }
+    val privateStudios = studios.filter { !it.studio.isPublic }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_studio_dome),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text("Gestión de Estudios")
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Crear estudio rápido") },
+                    placeholder = { Text("ej. Estudio Central") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (newIsPublic) "Público (colaborativo)" else "Privado (solo tú)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Switch(checked = newIsPublic, onCheckedChange = { newIsPublic = it })
+                }
+                Button(
+                    enabled = newName.isNotBlank(),
+                    onClick = {
+                        onCreateStudio(newName.trim(), newIsPublic)
+                        newName = ""
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Crear estudio")
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = "Estudios Públicos (${publicStudios.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (publicStudios.isEmpty()) {
+                    Text(
+                        text = "Sin estudios públicos. Úsalos para invitar gente a escuchar o editar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    publicStudios.forEach { swm ->
+                        StudioHubRow(
+                            swm = swm,
+                            onToggleVisibility = { onToggleVisibility(swm.studio.id, false) },
+                            onManageMembers = { onManageMembers(swm.studio.id) },
+                            onDelete = { onDeleteStudio(swm.studio.id) }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text(
+                    text = "Estudios Privados (${privateStudios.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                if (privateStudios.isEmpty()) {
+                    Text(
+                        text = "Sin estudios privados. Aquí solo tú trabajas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    privateStudios.forEach { swm ->
+                        StudioHubRow(
+                            swm = swm,
+                            onToggleVisibility = { onToggleVisibility(swm.studio.id, true) },
+                            onManageMembers = { onManageMembers(swm.studio.id) },
+                            onDelete = { onDeleteStudio(swm.studio.id) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun StudioHubRow(
+    swm: VirtualStudioWithMembers,
+    onToggleVisibility: () -> Unit,
+    onManageMembers: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (swm.studio.isPublic) Icons.Default.Public else Icons.Default.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = swm.studio.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Clear, contentDescription = "Eliminar estudio")
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                TextButton(onClick = onToggleVisibility, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text(if (swm.studio.isPublic) "Hacer privado" else "Hacer público")
+                }
+                if (swm.studio.isPublic) {
+                    TextButton(onClick = onManageMembers, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("Equipo (${swm.members.size})")
+                    }
+                }
+            }
         }
     }
 }
@@ -1092,14 +1591,24 @@ private fun InviteCollaboratorDialog(
     studios: List<VirtualStudioWithMembers>,
     defaultStudioId: String?,
     onDismiss: () -> Unit,
-    onInvite: (studioId: String?, newStudioName: String?, username: String, role: CreatorRole) -> Unit
+    onInvite: (
+        studioId: String?,
+        newStudioName: String?,
+        username: String,
+        role: CreatorRole,
+        canEdit: Boolean
+    ) -> Unit
 ) {
     var selectedStudioId by remember {
-        mutableStateOf(defaultStudioId ?: studios.firstOrNull()?.studio?.id)
+        mutableStateOf(
+            defaultStudioId?.takeIf { id -> studios.any { it.studio.id == id } }
+                ?: studios.firstOrNull()?.studio?.id
+        )
     }
     var newStudioName by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var selectedRole by remember { mutableStateOf(CreatorRole.SINGER) }
+    var canEdit by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1107,7 +1616,7 @@ private fun InviteCollaboratorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Selecciona el estudio o crea uno nuevo para compartir proyectos:",
+                    text = "Solo los estudios públicos permiten invitar colaboradores:",
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (studios.isNotEmpty()) {
@@ -1122,7 +1631,7 @@ private fun InviteCollaboratorDialog(
                         FilterChip(
                             selected = selectedStudioId == null,
                             onClick = { selectedStudioId = null },
-                            label = { Text("+ Estudio nuevo") }
+                            label = { Text("+ Estudio público nuevo") }
                         )
                     }
                 }
@@ -1130,7 +1639,7 @@ private fun InviteCollaboratorDialog(
                     OutlinedTextField(
                         value = newStudioName,
                         onValueChange = { newStudioName = it },
-                        label = { Text("Nombre del nuevo estudio") },
+                        label = { Text("Nombre del estudio público") },
                         placeholder = { Text("Estudio Colaborativo") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1156,13 +1665,31 @@ private fun InviteCollaboratorDialog(
                         )
                     }
                 }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (canEdit) "Permiso: Puede editar proyectos" else "Permiso: Solo escuchar",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Switch(checked = canEdit, onCheckedChange = { canEdit = it })
+                }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = username.isNotBlank(),
                 onClick = {
-                    onInvite(selectedStudioId, newStudioName.trim().ifEmpty { null }, username.trim(), selectedRole)
+                    onInvite(
+                        selectedStudioId,
+                        newStudioName.trim().ifEmpty { null },
+                        username.trim(),
+                        selectedRole,
+                        canEdit
+                    )
                 }
             ) {
                 Text("Invitar")
@@ -1236,27 +1763,52 @@ private fun EditProfileDialog(
 @Composable
 private fun CreateStudioDialog(
     onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
+    onCreate: (name: String, isPublic: Boolean) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    var isPublic by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nuevo estudio virtual") },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Nombre del estudio") },
-                placeholder = { Text("ej. Estudio Norte") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre del estudio") },
+                    placeholder = { Text("ej. Estudio Norte") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isPublic) "Estudio Público" else "Estudio Privado",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Text(
+                            text = if (isPublic) {
+                                "Puedes añadir usuarios para escuchar o editar"
+                            } else {
+                                "Solo tú trabajas aquí"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = isPublic, onCheckedChange = { isPublic = it })
+                }
+            }
         },
         confirmButton = {
             TextButton(
                 enabled = name.isNotBlank(),
-                onClick = { onCreate(name.trim()) }
+                onClick = { onCreate(name.trim(), isPublic) }
             ) {
                 Text("Crear estudio")
             }
@@ -1274,69 +1826,110 @@ private fun CreateStudioDialog(
 private fun ManageStudioDialog(
     studioWithMembers: VirtualStudioWithMembers,
     onDismiss: () -> Unit,
-    onAddMember: (username: String, role: CreatorRole) -> Unit,
+    onToggleVisibility: (Boolean) -> Unit,
+    onAddMember: (username: String, role: CreatorRole, canEdit: Boolean) -> Unit,
     onRemoveMember: (memberId: String) -> Unit,
     onDeleteStudio: () -> Unit
 ) {
     var memberUsername by remember { mutableStateOf("") }
     var memberRole by remember { mutableStateOf(CreatorRole.SINGER) }
+    var canEdit by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Equipo de ${studioWithMembers.studio.name}") },
+        title = { Text(studioWithMembers.studio.name) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = "Dueño: @${studioWithMembers.studio.ownerUsername}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
-                OutlinedTextField(
-                    value = memberUsername,
-                    onValueChange = { memberUsername = it },
-                    label = { Text("Usuario a añadir") },
-                    placeholder = { Text("ej. maria_voz") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CreatorRole.entries.forEach { role ->
-                        FilterChip(
-                            selected = memberRole == role,
-                            onClick = { memberRole = role },
-                            label = { Text(role.displayName) }
-                        )
-                    }
-                }
-                OutlinedButton(
-                    enabled = memberUsername.isNotBlank(),
-                    onClick = {
-                        onAddMember(memberUsername.trim(), memberRole)
-                        memberUsername = ""
-                    },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Añadir colaborador")
+                    Text(
+                        text = if (studioWithMembers.studio.isPublic) "Estudio Público" else "Estudio Privado",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Switch(
+                        checked = studioWithMembers.studio.isPublic,
+                        onCheckedChange = onToggleVisibility
+                    )
                 }
 
-                if (studioWithMembers.members.isNotEmpty()) {
+                if (studioWithMembers.studio.isPublic) {
                     HorizontalDivider()
-                    studioWithMembers.members.forEach { member ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "@${member.username} · ${member.role.displayName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
+                    OutlinedTextField(
+                        value = memberUsername,
+                        onValueChange = { memberUsername = it },
+                        label = { Text("Usuario a añadir") },
+                        placeholder = { Text("ej. maria_voz") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CreatorRole.entries.forEach { role ->
+                            FilterChip(
+                                selected = memberRole == role,
+                                onClick = { memberRole = role },
+                                label = { Text(role.displayName) }
                             )
-                            IconButton(onClick = { onRemoveMember(member.id) }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Quitar")
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (canEdit) "Puede editar" else "Solo escuchar",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Switch(checked = canEdit, onCheckedChange = { canEdit = it })
+                    }
+                    OutlinedButton(
+                        enabled = memberUsername.isNotBlank(),
+                        onClick = {
+                            onAddMember(memberUsername.trim(), memberRole, canEdit)
+                            memberUsername = ""
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Añadir colaborador")
+                    }
+
+                    if (studioWithMembers.members.isNotEmpty()) {
+                        HorizontalDivider()
+                        studioWithMembers.members.forEach { member ->
+                            val perm = if (member.canEdit) "Edita" else "Escucha"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "@${member.username} · ${member.role.displayName} ($perm)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { onRemoveMember(member.id) }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Quitar")
+                                }
                             }
                         }
                     }
+                } else {
+                    Text(
+                        text = "En un estudio privado solo tú trabajas. Cambia a Público si quieres invitar a otros usuarios.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         },

@@ -6,8 +6,10 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lyricdaw.audio.VocalFxPreset
 import com.lyricdaw.audio.toTrackFxParams
 import com.lyricdaw.core.audio.AudioEngine
+import com.lyricdaw.core.audio.BluetoothAudioRouter
 import com.lyricdaw.core.audio.TrackHandle
 import com.lyricdaw.core.audio.export.MixTrackInput
 import com.lyricdaw.core.audio.export.Mp4VideoExporter
@@ -17,6 +19,7 @@ import com.lyricdaw.core.audio.sfx.SoundEffectGenerator
 import com.lyricdaw.core.audio.sfx.SoundEffectPreset
 import com.lyricdaw.core.audio.timing.MusicalTimeConverter
 import com.lyricdaw.core.database.model.LyricBlock
+import com.lyricdaw.core.database.model.NoiseReducerConfig
 import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.Track
 import com.lyricdaw.core.database.repository.ProjectRepository
@@ -45,6 +48,7 @@ class StudioViewModel @Inject constructor(
     private val projectRepository: ProjectRepository,
     private val fileStorage: ProjectFileStorage,
     private val audioEngine: AudioEngine,
+    private val bluetoothAudioRouter: BluetoothAudioRouter,
     private val audioImporter: AudioImporter,
     private val mp4VideoExporter: Mp4VideoExporter,
     private val speechToTextProvider: SpeechToTextProvider
@@ -69,6 +73,7 @@ class StudioViewModel @Inject constructor(
         audioEngine.openStreams()
         observeProjectContent()
         observeTransport()
+        observeBluetooth()
         observeSpeechState()
         observeForcedRecordings()
     }
@@ -91,7 +96,8 @@ class StudioViewModel @Inject constructor(
                     state.copy(
                         project = content.project,
                         tracks = mergedTracks,
-                        lyrics = content.lyrics
+                        lyrics = content.lyrics,
+                        isBluetoothConnected = bluetoothAudioRouter.isBluetoothAudioConnected()
                     )
                 }
             }
@@ -105,6 +111,19 @@ class StudioViewModel @Inject constructor(
                     it.copy(
                         isPlaying = transport.isPlaying,
                         isRecording = transport.isRecording
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeBluetooth() {
+        viewModelScope.launch {
+            bluetoothAudioRouter.isBluetoothLiveMode.collectLatest { active ->
+                _uiState.update {
+                    it.copy(
+                        isBluetoothLiveMode = active,
+                        isBluetoothConnected = bluetoothAudioRouter.isBluetoothAudioConnected()
                     )
                 }
             }
@@ -239,12 +258,69 @@ class StudioViewModel @Inject constructor(
                 }
             }
 
+            StudioIntent.ToggleBluetoothLiveMode -> {
+                val next = !_uiState.value.isBluetoothLiveMode
+                val ok = bluetoothAudioRouter.setBluetoothLiveMode(next)
+                _uiState.update {
+                    it.copy(
+                        isBluetoothLiveMode = next && ok,
+                        isBluetoothConnected = bluetoothAudioRouter.isBluetoothAudioConnected(),
+                        message = when {
+                            !ok -> "No se pudo activar el audio Bluetooth"
+                            next -> "Modo Bluetooth / Carro activado: escucha la pista y graba tu voz encima"
+                            else -> "Modo Bluetooth desactivado"
+                        }
+                    )
+                }
+            }
+
             is StudioIntent.ImportAudioTrack -> importAudioTrack(intent.uri)
             is StudioIntent.AnalyzeTrack -> analyzeExistingTrack(intent.trackId)
             StudioIntent.AutoSegmentLyrics -> resegmentLyricsFromState()
 
+            is StudioIntent.OpenTrackOptions -> {
+                _uiState.update { it.copy(editingTrackId = intent.trackId) }
+            }
+
+            StudioIntent.DismissTrackOptions -> {
+                _uiState.update { it.copy(editingTrackId = null) }
+            }
+
             is StudioIntent.SetTrackVolume -> updateTrack(intent.trackId) {
                 it.copy(volumeDb = intent.volumeDb.coerceIn(Track.VOLUME_DB_RANGE))
+            }
+
+            is StudioIntent.SetTrackPan -> updateTrack(intent.trackId) {
+                it.copy(pan = intent.pan.coerceIn(Track.PAN_RANGE))
+            }
+
+            is StudioIntent.SetTrackNoiseReducer -> updateTrack(intent.trackId) {
+                it.copy(
+                    fx = it.fx.copy(
+                        noiseReducer = NoiseReducerConfig(
+                            enabled = intent.enabled,
+                            thresholdDb = intent.thresholdDb.coerceIn(-60f, -15f)
+                        )
+                    )
+                )
+            }
+
+            is StudioIntent.ApplyVocalFxPreset -> {
+                updateTrack(intent.trackId) {
+                    it.copy(fx = intent.preset.fxConfig)
+                }
+                _uiState.update {
+                    it.copy(
+                        showVocalFxDialog = false,
+                        message = "Efecto aplicado: ${intent.preset.displayName}"
+                    )
+                }
+            }
+
+            is StudioIntent.CommitTrackOffset -> {
+                val project = _uiState.value.project ?: return
+                val snapped = snapIfEnabled(intent.newOffsetMs.coerceAtLeast(0L), project, _uiState.value.gridSnap)
+                updateTrack(intent.trackId) { it.copy(startOffsetMs = snapped) }
             }
 
             is StudioIntent.ToggleMute -> updateTrack(intent.trackId) {
@@ -258,7 +334,7 @@ class StudioViewModel @Inject constructor(
             is StudioIntent.DeleteTrack -> {
                 viewModelScope.launch {
                     projectRepository.deleteTrack(intent.trackId)
-                    _uiState.update { it.copy(message = "Pista eliminada") }
+                    _uiState.update { it.copy(editingTrackId = null, message = "Pista eliminada") }
                 }
             }
 
@@ -280,13 +356,13 @@ class StudioViewModel @Inject constructor(
                 intent.newStartMs
             )
 
-            is StudioIntent.OpenEditBlock -> {
-                _uiState.update { it.copy(editingBlock = intent.block) }
-            }
+            is StudioIntent.CommitLyricBlockDuration -> commitLyricDuration(
+                intent.blockId,
+                intent.newDurationMs
+            )
 
-            StudioIntent.DismissEditBlock -> {
-                _uiState.update { it.copy(editingBlock = null) }
-            }
+            is StudioIntent.OpenEditBlock -> _uiState.update { it.copy(editingBlock = intent.block) }
+            StudioIntent.DismissEditBlock -> _uiState.update { it.copy(editingBlock = null) }
 
             is StudioIntent.SaveEditedBlock -> {
                 viewModelScope.launch {
@@ -305,7 +381,7 @@ class StudioViewModel @Inject constructor(
                             message = if (split != null) {
                                 "Bloque dividido"
                             } else {
-                                "Coloca el cabezal dentro del bloque para dividirlo"
+                                "Coloca la línea vertical dentro del bloque para dividirlo"
                             }
                         )
                     }
@@ -319,13 +395,8 @@ class StudioViewModel @Inject constructor(
                 }
             }
 
-            StudioIntent.OpenBpmKeyDialog -> {
-                _uiState.update { it.copy(showBpmKeyDialog = true) }
-            }
-
-            StudioIntent.DismissBpmKeyDialog -> {
-                _uiState.update { it.copy(showBpmKeyDialog = false) }
-            }
+            StudioIntent.OpenBpmKeyDialog -> _uiState.update { it.copy(showBpmKeyDialog = true) }
+            StudioIntent.DismissBpmKeyDialog -> _uiState.update { it.copy(showBpmKeyDialog = false) }
 
             is StudioIntent.UpdateBpmAndKey -> {
                 viewModelScope.launch {
@@ -344,40 +415,27 @@ class StudioViewModel @Inject constructor(
             }
 
             StudioIntent.OpenShareDialog -> {
-                _uiState.update { it.copy(showShareDialog = true) }
+                _uiState.update { it.copy(showShareDialog = true, exportError = null) }
             }
 
             StudioIntent.DismissShareDialog -> {
-                _uiState.update { it.copy(showShareDialog = false) }
+                _uiState.update { it.copy(showShareDialog = false, exportError = null) }
             }
 
             StudioIntent.ShareAudioMix -> exportAndShareAudio()
             is StudioIntent.SaveAudioMixLocal -> exportAndSaveAudioLocal(intent.targetUri)
             is StudioIntent.ShareMp4Video -> exportAndShareMp4(intent.imageUri)
             is StudioIntent.SaveMp4VideoLocal -> exportAndSaveMp4Local(intent.imageUri, intent.targetUri)
+            StudioIntent.ShareHandled -> _uiState.update { it.copy(pendingShare = null) }
 
-            StudioIntent.ShareHandled -> {
-                _uiState.update { it.copy(pendingShare = null) }
-            }
-
-            StudioIntent.OpenAddLayerMenu -> {
-                _uiState.update { it.copy(showAddLayerMenu = true) }
-            }
-
-            StudioIntent.DismissAddLayerMenu -> {
-                _uiState.update { it.copy(showAddLayerMenu = false) }
-            }
-
-            StudioIntent.OpenSfxDialog -> {
-                _uiState.update { it.copy(showAddLayerMenu = false, showSfxDialog = true) }
-            }
-
-            StudioIntent.DismissSfxDialog -> {
-                _uiState.update { it.copy(showSfxDialog = false) }
-            }
+            StudioIntent.OpenAddLayerMenu -> _uiState.update { it.copy(showAddLayerMenu = true) }
+            StudioIntent.DismissAddLayerMenu -> _uiState.update { it.copy(showAddLayerMenu = false) }
+            StudioIntent.OpenSfxDialog -> _uiState.update { it.copy(showAddLayerMenu = false, showSfxDialog = true) }
+            StudioIntent.DismissSfxDialog -> _uiState.update { it.copy(showSfxDialog = false) }
+            StudioIntent.OpenVocalFxDialog -> _uiState.update { it.copy(showAddLayerMenu = false, showVocalFxDialog = true) }
+            StudioIntent.DismissVocalFxDialog -> _uiState.update { it.copy(showVocalFxDialog = false) }
 
             is StudioIntent.AddSoundEffect -> addSoundEffectTrack(intent.preset)
-
             is StudioIntent.AddDictatedLyric -> insertDictatedBlock(intent.text, intent.startMs)
 
             StudioIntent.FocusLyricComposer -> {
@@ -393,13 +451,8 @@ class StudioViewModel @Inject constructor(
                 _uiState.update { it.copy(dpPerSecond = intent.dpPerSecond.coerceIn(40f, 240f)) }
             }
 
-            is StudioIntent.SetGridSnap -> {
-                _uiState.update { it.copy(gridSnap = intent.gridSnap) }
-            }
-
-            StudioIntent.MessageShown -> {
-                _uiState.update { it.copy(message = null) }
-            }
+            is StudioIntent.SetGridSnap -> _uiState.update { it.copy(gridSnap = intent.gridSnap) }
+            StudioIntent.MessageShown -> _uiState.update { it.copy(message = null) }
         }
     }
 
@@ -577,12 +630,18 @@ class StudioViewModel @Inject constructor(
             .replace('\\', '/')
 
         val existingCount = _uiState.value.tracks.size
+        val defaultFx = if (_uiState.value.isBluetoothLiveMode) {
+            VocalFxPreset.LIVE_CAR_CLEAN.fxConfig
+        } else {
+            VocalFxPreset.CLEAN_STUDIO.fxConfig
+        }
         val track = Track(
             id = UUID.randomUUID().toString(),
             projectId = projectId,
             name = "Voz ${existingCount + 1}",
             filePath = relPath,
             startOffsetMs = startMs,
+            fx = defaultFx,
             orderIndex = existingCount
         )
         projectRepository.upsertTrack(track)
@@ -595,12 +654,12 @@ class StudioViewModel @Inject constructor(
             if (analysis != null) {
                 projectRepository.updateMusicalMetadata(projectId, analysis.bpm, analysis.musicalKey)
                 _uiState.update {
-                    it.copy(message = "Toma guardada · ${analysis.bpm} BPM · ${analysis.musicalKey}")
+                    it.copy(message = "Toma guardada limpia · ${analysis.bpm} BPM · ${analysis.musicalKey}")
                 }
                 return
             }
         }
-        _uiState.update { it.copy(message = "Toma grabada") }
+        _uiState.update { it.copy(message = "Toma grabada con reductor de ruido activo") }
     }
 
     private fun updateTrack(trackId: String, transform: (Track) -> Track) {
@@ -623,12 +682,10 @@ class StudioViewModel @Inject constructor(
             .coerceAtLeast(500L)
 
         var nextCycleStartMs = if (state.isPlaying) {
-            val snapped = snapIfEnabled(state.playheadMs, project, state.gridSnap)
-            snapped
+            snapIfEnabled(state.playheadMs, project, state.gridSnap)
         } else {
             val endOfLastBlock = state.lyrics.maxOfOrNull { it.endMs } ?: 0L
             val anchor = maxOf(endOfLastBlock, state.playheadMs)
-            // Wait for the start of the next musical cycle when a stanza finishes
             if (anchor == 0L) {
                 0L
             } else {
@@ -658,10 +715,7 @@ class StudioViewModel @Inject constructor(
     }
 
     private fun startSpeechDictation() {
-        val state = _uiState.value
-        val project = state.project ?: return
         val captureStartMs = audioEngine.currentPositionMs()
-
         speechToTextProvider.startListening(
             languageTag = "es-ES",
             onResult = { recognized ->
@@ -748,9 +802,29 @@ class StudioViewModel @Inject constructor(
         }
     }
 
+    private fun commitLyricDuration(blockId: String, newDurationMs: Long) {
+        val state = _uiState.value
+        val project = state.project ?: return
+        val existing = state.lyrics.firstOrNull { it.id == blockId } ?: return
+        val sub = state.gridSnap.subdivisionPerBeat
+        val snappedDuration = if (sub != null) {
+            val endSnapped = MusicalTimeConverter.snapToGrid(
+                ms = existing.startMs + newDurationMs.coerceAtLeast(500L),
+                bpm = project.bpm,
+                subdivisionPerBeat = sub
+            )
+            (endSnapped - existing.startMs).coerceAtLeast(500L)
+        } else {
+            newDurationMs.coerceAtLeast(500L)
+        }
+        viewModelScope.launch {
+            projectRepository.upsertLyricBlock(existing.copy(durationMs = snappedDuration))
+        }
+    }
+
     private fun exportAndShareAudio() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true) }
+            _uiState.update { it.copy(isExporting = true, exportError = null) }
             val safeName = safeProjectFileName()
             val outFile = File(exportCacheDir(), "$safeName.wav")
             val result = bounceProjectMix(outFile)
@@ -770,7 +844,7 @@ class StudioViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isExporting = false,
-                        message = err.message ?: "No se pudo exportar el audio"
+                        exportError = err.message ?: "No se pudo exportar el audio"
                     )
                 }
             }
@@ -779,7 +853,7 @@ class StudioViewModel @Inject constructor(
 
     private fun exportAndSaveAudioLocal(targetUri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true) }
+            _uiState.update { it.copy(isExporting = true, exportError = null) }
             val tempFile = File(exportCacheDir(), "temp_mix_${System.currentTimeMillis()}.wav")
             val bounceResult = bounceProjectMix(tempFile)
             val saveResult = bounceResult.mapCatching {
@@ -804,7 +878,7 @@ class StudioViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isExporting = false,
-                        message = err.message ?: "No se pudo guardar el audio"
+                        exportError = err.message ?: "No se pudo guardar el audio"
                     )
                 }
             }
@@ -813,7 +887,7 @@ class StudioViewModel @Inject constructor(
 
     private fun exportAndShareMp4(imageUri: Uri?) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true) }
+            _uiState.update { it.copy(isExporting = true, exportError = null) }
             val safeName = safeProjectFileName()
             val tempWav = File(exportCacheDir(), "temp_mp4_${System.currentTimeMillis()}.wav")
             val outMp4 = File(exportCacheDir(), "$safeName.mp4")
@@ -845,7 +919,7 @@ class StudioViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isExporting = false,
-                        message = err.message ?: "No se pudo crear el video MP4"
+                        exportError = err.message ?: "No se pudo crear el video MP4"
                     )
                 }
             }
@@ -854,7 +928,7 @@ class StudioViewModel @Inject constructor(
 
     private fun exportAndSaveMp4Local(imageUri: Uri?, targetUri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true) }
+            _uiState.update { it.copy(isExporting = true, exportError = null) }
             val tempWav = File(exportCacheDir(), "temp_mp4_wav_${System.currentTimeMillis()}.wav")
             val tempMp4 = File(exportCacheDir(), "temp_mp4_out_${System.currentTimeMillis()}.mp4")
 
@@ -889,7 +963,7 @@ class StudioViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isExporting = false,
-                        message = err.message ?: "No se pudo guardar el video MP4"
+                        exportError = err.message ?: "No se pudo guardar el video MP4"
                     )
                 }
             }
@@ -910,7 +984,9 @@ class StudioViewModel @Inject constructor(
                     volumeDb = loaded.track.volumeDb,
                     pan = loaded.track.pan,
                     isMuted = loaded.track.isMuted,
-                    isSolo = loaded.track.isSolo
+                    isSolo = loaded.track.isSolo,
+                    noiseReducerEnabled = loaded.track.fx.noiseReducer.enabled,
+                    noiseReducerThresholdDb = loaded.track.fx.noiseReducer.thresholdDb
                 )
             }
         }
@@ -950,6 +1026,7 @@ class StudioViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        bluetoothAudioRouter.setBluetoothLiveMode(false)
         audioEngine.pause()
         audioEngine.clearTracks()
         speechToTextProvider.release()

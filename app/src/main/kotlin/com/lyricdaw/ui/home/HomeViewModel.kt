@@ -6,6 +6,9 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lyricdaw.core.audio.AudioEngine
+import com.lyricdaw.core.audio.export.MixTrackInput
+import com.lyricdaw.core.audio.export.Mp4VideoExporter
+import com.lyricdaw.core.audio.export.OfflineWavMixer
 import com.lyricdaw.core.audio.importer.AudioImporter
 import com.lyricdaw.core.database.backup.ProjectZipBackup
 import com.lyricdaw.core.database.model.Project
@@ -13,6 +16,7 @@ import com.lyricdaw.core.database.model.Track
 import com.lyricdaw.core.database.repository.ProjectRepository
 import com.lyricdaw.core.database.repository.UserStudioRepository
 import com.lyricdaw.core.database.storage.ProjectFileStorage
+import com.lyricdaw.ui.studio.PendingShare
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -36,20 +40,26 @@ class HomeViewModel @Inject constructor(
     private val projectZipBackup: ProjectZipBackup,
     private val fileStorage: ProjectFileStorage,
     private val audioImporter: AudioImporter,
-    private val audioEngine: AudioEngine
+    private val audioEngine: AudioEngine,
+    private val mp4VideoExporter: Mp4VideoExporter
 ) : ViewModel() {
 
     private data class LocalState(
         val activeFilter: StudioFilter = StudioFilter.All,
         val isCreatingProject: Boolean = false,
+        val isExporting: Boolean = false,
+        val exportError: String? = null,
         val showCreateDialog: Boolean = false,
         val showCreateStudioDialog: Boolean = false,
+        val showStudiosHubDialog: Boolean = false,
         val showInviteDialog: Boolean = false,
         val showEditProfileDialog: Boolean = false,
         val manageStudioId: String? = null,
         val renameTarget: Project? = null,
         val moveTarget: Project? = null,
         val copyTarget: Project? = null,
+        val shareTarget: Project? = null,
+        val pendingShare: PendingShare? = null,
         val pendingOpenProjectId: String? = null,
         val message: String? = null
     )
@@ -69,14 +79,19 @@ class HomeViewModel @Inject constructor(
             activeFilter = local.activeFilter,
             isLoading = false,
             isCreatingProject = local.isCreatingProject,
+            isExporting = local.isExporting,
+            exportError = local.exportError,
             showCreateDialog = local.showCreateDialog,
             showCreateStudioDialog = local.showCreateStudioDialog,
+            showStudiosHubDialog = local.showStudiosHubDialog,
             showInviteDialog = local.showInviteDialog,
             showEditProfileDialog = local.showEditProfileDialog,
             manageStudioId = local.manageStudioId,
             renameTarget = local.renameTarget,
             moveTarget = local.moveTarget,
             copyTarget = local.copyTarget,
+            shareTarget = local.shareTarget,
+            pendingShare = local.pendingShare,
             pendingOpenProjectId = local.pendingOpenProjectId,
             message = local.message
         )
@@ -88,45 +103,49 @@ class HomeViewModel @Inject constructor(
 
     fun onIntent(intent: HomeIntent) {
         when (intent) {
-            is HomeIntent.SelectFilter -> {
-                localState.update { it.copy(activeFilter = intent.filter) }
-            }
-
-            HomeIntent.ShowCreateDialog -> {
-                localState.update { it.copy(showCreateDialog = true) }
-            }
-
-            HomeIntent.DismissCreateDialog -> {
-                localState.update { it.copy(showCreateDialog = false) }
-            }
-
+            is HomeIntent.SelectFilter -> localState.update { it.copy(activeFilter = intent.filter) }
+            HomeIntent.ShowCreateDialog -> localState.update { it.copy(showCreateDialog = true) }
+            HomeIntent.DismissCreateDialog -> localState.update { it.copy(showCreateDialog = false) }
             is HomeIntent.CreateProject -> createProjectAndOpen(intent)
 
-            HomeIntent.ShowCreateStudioDialog -> {
-                localState.update { it.copy(showCreateStudioDialog = true) }
-            }
-
-            HomeIntent.DismissCreateStudioDialog -> {
-                localState.update { it.copy(showCreateStudioDialog = false) }
-            }
-
+            HomeIntent.ShowCreateStudioDialog -> localState.update { it.copy(showCreateStudioDialog = true) }
+            HomeIntent.DismissCreateStudioDialog -> localState.update { it.copy(showCreateStudioDialog = false) }
             is HomeIntent.CreateStudio -> {
                 viewModelScope.launch {
                     val owner = uiState.value.profile?.username ?: "Creador"
                     runCatching {
-                        userStudioRepository.createStudio(intent.name, owner)
+                        userStudioRepository.createStudio(intent.name, owner, intent.isPublic)
                     }.onSuccess { newStudioId ->
                         localState.update {
                             it.copy(
                                 showCreateStudioDialog = false,
                                 activeFilter = StudioFilter.Studio(newStudioId),
-                                message = "Estudio virtual creado"
+                                message = if (intent.isPublic) {
+                                    "Estudio público creado"
+                                } else {
+                                    "Estudio privado creado"
+                                }
                             )
                         }
                     }.onFailure { err ->
                         localState.update {
                             it.copy(message = err.message ?: "Error al crear estudio")
                         }
+                    }
+                }
+            }
+
+            is HomeIntent.SetStudioVisibility -> {
+                viewModelScope.launch {
+                    userStudioRepository.setStudioVisibility(intent.studioId, intent.isPublic)
+                    localState.update {
+                        it.copy(
+                            message = if (intent.isPublic) {
+                                "Estudio cambiado a Público (colaborativo)"
+                            } else {
+                                "Estudio cambiado a Privado"
+                            }
+                        )
                     }
                 }
             }
@@ -151,21 +170,13 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            is HomeIntent.OpenManageStudio -> {
-                localState.update { it.copy(manageStudioId = intent.studioId) }
-            }
+            HomeIntent.OpenStudiosHub -> localState.update { it.copy(showStudiosHubDialog = true) }
+            HomeIntent.DismissStudiosHub -> localState.update { it.copy(showStudiosHubDialog = false) }
 
-            HomeIntent.DismissManageStudio -> {
-                localState.update { it.copy(manageStudioId = null) }
-            }
-
-            HomeIntent.OpenInviteDialog -> {
-                localState.update { it.copy(showInviteDialog = true) }
-            }
-
-            HomeIntent.DismissInviteDialog -> {
-                localState.update { it.copy(showInviteDialog = false) }
-            }
+            is HomeIntent.OpenManageStudio -> localState.update { it.copy(manageStudioId = intent.studioId) }
+            HomeIntent.DismissManageStudio -> localState.update { it.copy(manageStudioId = null) }
+            HomeIntent.OpenInviteDialog -> localState.update { it.copy(showInviteDialog = true) }
+            HomeIntent.DismissInviteDialog -> localState.update { it.copy(showInviteDialog = false) }
 
             is HomeIntent.InviteUser -> {
                 viewModelScope.launch {
@@ -173,9 +184,15 @@ class HomeViewModel @Inject constructor(
                         val owner = uiState.value.profile?.username ?: "Creador"
                         val targetStudioId = intent.studioId ?: userStudioRepository.createStudio(
                             name = intent.newStudioName?.trim().orEmpty().ifEmpty { "Estudio Colaborativo" },
-                            ownerUsername = owner
+                            ownerUsername = owner,
+                            isPublic = true
                         )
-                        userStudioRepository.addMember(targetStudioId, intent.username, intent.role)
+                        userStudioRepository.addMember(
+                            studioId = targetStudioId,
+                            username = intent.username,
+                            role = intent.role,
+                            canEdit = intent.canEdit
+                        )
                     }.onSuccess {
                         localState.update {
                             it.copy(
@@ -194,7 +211,12 @@ class HomeViewModel @Inject constructor(
             is HomeIntent.AddStudioMember -> {
                 viewModelScope.launch {
                     runCatching {
-                        userStudioRepository.addMember(intent.studioId, intent.username, intent.role)
+                        userStudioRepository.addMember(
+                            studioId = intent.studioId,
+                            username = intent.username,
+                            role = intent.role,
+                            canEdit = intent.canEdit
+                        )
                     }.onSuccess {
                         localState.update { it.copy(message = "Colaborador agregado") }
                     }.onFailure { err ->
@@ -209,13 +231,8 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            HomeIntent.OpenEditProfile -> {
-                localState.update { it.copy(showEditProfileDialog = true) }
-            }
-
-            HomeIntent.DismissEditProfile -> {
-                localState.update { it.copy(showEditProfileDialog = false) }
-            }
+            HomeIntent.OpenEditProfile -> localState.update { it.copy(showEditProfileDialog = true) }
+            HomeIntent.DismissEditProfile -> localState.update { it.copy(showEditProfileDialog = false) }
 
             is HomeIntent.UpdateProfile -> {
                 viewModelScope.launch {
@@ -266,14 +283,8 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            is HomeIntent.RequestRename -> {
-                localState.update { it.copy(renameTarget = intent.project) }
-            }
-
-            HomeIntent.DismissRenameDialog -> {
-                localState.update { it.copy(renameTarget = null) }
-            }
-
+            is HomeIntent.RequestRename -> localState.update { it.copy(renameTarget = intent.project) }
+            HomeIntent.DismissRenameDialog -> localState.update { it.copy(renameTarget = null) }
             is HomeIntent.RenameProject -> {
                 viewModelScope.launch {
                     runCatching {
@@ -290,14 +301,8 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            is HomeIntent.RequestMove -> {
-                localState.update { it.copy(moveTarget = intent.project) }
-            }
-
-            HomeIntent.DismissMoveDialog -> {
-                localState.update { it.copy(moveTarget = null) }
-            }
-
+            is HomeIntent.RequestMove -> localState.update { it.copy(moveTarget = intent.project) }
+            HomeIntent.DismissMoveDialog -> localState.update { it.copy(moveTarget = null) }
             is HomeIntent.MoveProjectToStudio -> {
                 viewModelScope.launch {
                     runCatching {
@@ -314,14 +319,8 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            is HomeIntent.RequestCopy -> {
-                localState.update { it.copy(copyTarget = intent.project) }
-            }
-
-            HomeIntent.DismissCopyDialog -> {
-                localState.update { it.copy(copyTarget = null) }
-            }
-
+            is HomeIntent.RequestCopy -> localState.update { it.copy(copyTarget = intent.project) }
+            HomeIntent.DismissCopyDialog -> localState.update { it.copy(copyTarget = null) }
             is HomeIntent.CopyProjectToStudio -> {
                 viewModelScope.launch {
                     runCatching {
@@ -342,6 +341,20 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
+            is HomeIntent.RequestShare -> {
+                localState.update { it.copy(shareTarget = intent.project, exportError = null) }
+            }
+            HomeIntent.DismissShareDialog -> {
+                localState.update { it.copy(shareTarget = null, exportError = null) }
+            }
+            is HomeIntent.ShareProjectZip -> shareZip(intent.projectId)
+            is HomeIntent.SaveProjectZipLocal -> saveZipLocal(intent.projectId, intent.targetUri)
+            is HomeIntent.ShareProjectAudio -> shareAudio(intent.projectId)
+            is HomeIntent.SaveProjectAudioLocal -> saveAudioLocal(intent.projectId, intent.targetUri)
+            is HomeIntent.ShareProjectMp4 -> shareMp4(intent.projectId, intent.imageUri)
+            is HomeIntent.SaveProjectMp4Local -> saveMp4Local(intent.projectId, intent.imageUri, intent.targetUri)
+            HomeIntent.ShareHandled -> localState.update { it.copy(pendingShare = null) }
+
             is HomeIntent.DeleteProject -> {
                 viewModelScope.launch {
                     runCatching {
@@ -353,20 +366,6 @@ class HomeViewModel @Inject constructor(
                             it.copy(message = error.message ?: "Error al eliminar")
                         }
                     }
-                }
-            }
-
-            is HomeIntent.ExportProject -> {
-                viewModelScope.launch {
-                    projectZipBackup.export(intent.projectId, intent.targetUri)
-                        .onSuccess {
-                            localState.update { it.copy(message = "Proyecto exportado en .zip") }
-                        }
-                        .onFailure { error ->
-                            localState.update {
-                                it.copy(message = error.message ?: "Error al exportar .zip")
-                            }
-                        }
                 }
             }
 
@@ -384,15 +383,226 @@ class HomeViewModel @Inject constructor(
                 }
             }
 
-            HomeIntent.NavigationConsumed -> {
-                localState.update { it.copy(pendingOpenProjectId = null) }
-            }
+            HomeIntent.NavigationConsumed -> localState.update { it.copy(pendingOpenProjectId = null) }
+            HomeIntent.MessageShown -> localState.update { it.copy(message = null) }
+        }
+    }
 
-            HomeIntent.MessageShown -> {
-                localState.update { it.copy(message = null) }
+    private fun shareZip(projectId: String) {
+        viewModelScope.launch {
+            localState.update { it.copy(isExporting = true, exportError = null) }
+            val project = projectRepository.getProject(projectId)?.project
+            val safeName = safeName(project?.title)
+            val outZip = File(exportCacheDir(), "$safeName.zip")
+            projectZipBackup.exportToFile(projectId, outZip)
+                .onSuccess {
+                    localState.update {
+                        it.copy(
+                            isExporting = false,
+                            shareTarget = null,
+                            pendingShare = PendingShare(
+                                file = outZip,
+                                mimeType = "application/zip",
+                                chooserTitle = "Compartir proyecto ${project?.title ?: "LyricDAW"}"
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    localState.update {
+                        it.copy(
+                            isExporting = false,
+                            exportError = err.message ?: "No se pudo exportar en .zip"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun saveZipLocal(projectId: String, targetUri: Uri) {
+        viewModelScope.launch {
+            localState.update { it.copy(isExporting = true, exportError = null) }
+            projectZipBackup.export(projectId, targetUri)
+                .onSuccess {
+                    localState.update {
+                        it.copy(
+                            isExporting = false,
+                            shareTarget = null,
+                            message = "Proyecto guardado en .zip"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    localState.update {
+                        it.copy(
+                            isExporting = false,
+                            exportError = err.message ?: "No se pudo guardar .zip"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun shareAudio(projectId: String) {
+        viewModelScope.launch {
+            localState.update { it.copy(isExporting = true, exportError = null) }
+            val content = projectRepository.getProject(projectId)
+            val safeName = safeName(content?.project?.title)
+            val outWav = File(exportCacheDir(), "$safeName.wav")
+            bounceProjectMix(projectId, outWav)
+                .onSuccess {
+                    localState.update {
+                        it.copy(
+                            isExporting = false,
+                            shareTarget = null,
+                            pendingShare = PendingShare(
+                                file = outWav,
+                                mimeType = "audio/wav",
+                                chooserTitle = "Compartir audio ${content?.project?.title ?: "LyricDAW"}"
+                            )
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    localState.update {
+                        it.copy(
+                            isExporting = false,
+                            exportError = err.message ?: "No se pudo generar el audio"
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun saveAudioLocal(projectId: String, targetUri: Uri) {
+        viewModelScope.launch {
+            localState.update { it.copy(isExporting = true, exportError = null) }
+            val tempWav = File(exportCacheDir(), "temp_home_wav_${System.currentTimeMillis()}.wav")
+            val result = bounceProjectMix(projectId, tempWav).mapCatching {
+                withContext(Dispatchers.IO) {
+                    val outStream = context.contentResolver.openOutputStream(targetUri)
+                        ?: throw IllegalStateException("No se pudo abrir el archivo de destino")
+                    outStream.use { out -> tempWav.inputStream().use { it.copyTo(out) } }
+                }
+            }
+            tempWav.delete()
+            result.onSuccess {
+                localState.update {
+                    it.copy(isExporting = false, shareTarget = null, message = "Audio guardado en dispositivo")
+                }
+            }.onFailure { err ->
+                localState.update {
+                    it.copy(isExporting = false, exportError = err.message ?: "No se pudo guardar el audio")
+                }
             }
         }
     }
+
+    private fun shareMp4(projectId: String, imageUri: Uri?) {
+        viewModelScope.launch {
+            localState.update { it.copy(isExporting = true, exportError = null) }
+            val content = projectRepository.getProject(projectId)
+            val safeName = safeName(content?.project?.title)
+            val tempWav = File(exportCacheDir(), "temp_home_mp4_${System.currentTimeMillis()}.wav")
+            val outMp4 = File(exportCacheDir(), "$safeName.mp4")
+
+            val result = bounceProjectMix(projectId, tempWav).mapCatching {
+                mp4VideoExporter.exportAudioWithImageToMp4(
+                    wavFile = tempWav,
+                    imageUri = imageUri,
+                    titleOverlay = content?.project?.title ?: "LyricDAW",
+                    outputMp4File = outMp4
+                ).getOrThrow()
+            }
+            tempWav.delete()
+
+            result.onSuccess {
+                localState.update {
+                    it.copy(
+                        isExporting = false,
+                        shareTarget = null,
+                        pendingShare = PendingShare(
+                            file = outMp4,
+                            mimeType = "video/mp4",
+                            chooserTitle = "Compartir video ${content?.project?.title ?: "LyricDAW"}"
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                localState.update {
+                    it.copy(isExporting = false, exportError = err.message ?: "No se pudo generar el MP4")
+                }
+            }
+        }
+    }
+
+    private fun saveMp4Local(projectId: String, imageUri: Uri?, targetUri: Uri) {
+        viewModelScope.launch {
+            localState.update { it.copy(isExporting = true, exportError = null) }
+            val content = projectRepository.getProject(projectId)
+            val tempWav = File(exportCacheDir(), "temp_home_mp4_w_${System.currentTimeMillis()}.wav")
+            val tempMp4 = File(exportCacheDir(), "temp_home_mp4_o_${System.currentTimeMillis()}.mp4")
+
+            val result = bounceProjectMix(projectId, tempWav).mapCatching {
+                mp4VideoExporter.exportAudioWithImageToMp4(
+                    wavFile = tempWav,
+                    imageUri = imageUri,
+                    titleOverlay = content?.project?.title ?: "LyricDAW",
+                    outputMp4File = tempMp4
+                ).getOrThrow()
+                withContext(Dispatchers.IO) {
+                    val outStream = context.contentResolver.openOutputStream(targetUri)
+                        ?: throw IllegalStateException("No se pudo abrir el destino MP4")
+                    outStream.use { out -> tempMp4.inputStream().use { it.copyTo(out) } }
+                }
+            }
+            tempWav.delete()
+            tempMp4.delete()
+
+            result.onSuccess {
+                localState.update {
+                    it.copy(isExporting = false, shareTarget = null, message = "Video MP4 guardado en dispositivo")
+                }
+            }.onFailure { err ->
+                localState.update {
+                    it.copy(isExporting = false, exportError = err.message ?: "No se pudo guardar el MP4")
+                }
+            }
+        }
+    }
+
+    private suspend fun bounceProjectMix(projectId: String, outFile: File): Result<Long> {
+        val content = projectRepository.getProject(projectId)
+            ?: return Result.failure(IllegalStateException("Proyecto no encontrado"))
+        val inputs = withContext(Dispatchers.IO) {
+            content.tracks.mapNotNull { track ->
+                val wav = runCatching { fileStorage.resolveRelative(projectId, track.filePath) }.getOrNull()
+                    ?: return@mapNotNull null
+                MixTrackInput(
+                    wavFile = wav,
+                    startOffsetMs = track.startOffsetMs,
+                    volumeDb = track.volumeDb,
+                    pan = track.pan,
+                    isMuted = track.isMuted,
+                    isSolo = track.isSolo,
+                    noiseReducerEnabled = track.fx.noiseReducer.enabled,
+                    noiseReducerThresholdDb = track.fx.noiseReducer.thresholdDb
+                )
+            }
+        }
+        return OfflineWavMixer.bounceToWav(
+            tracks = inputs,
+            outputWavFile = outFile,
+            targetSampleRate = content.project.sampleRate
+        )
+    }
+
+    private fun exportCacheDir(): File = File(context.cacheDir, "exports").apply {
+        if (!exists()) mkdirs()
+    }
+
+    private fun safeName(title: String?): String =
+        (title ?: "LyricDAW").replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "LyricDAW" }
 
     private fun createProjectAndOpen(intent: HomeIntent.CreateProject) {
         viewModelScope.launch {

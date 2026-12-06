@@ -6,6 +6,7 @@ import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.TimeSignature
 import com.lyricdaw.core.database.model.UserProfile
 import com.lyricdaw.core.database.model.VirtualStudioWithMembers
+import com.lyricdaw.ui.studio.PendingShare
 
 sealed interface StudioFilter {
     data object All : StudioFilter
@@ -20,14 +21,19 @@ data class HomeUiState(
     val activeFilter: StudioFilter = StudioFilter.All,
     val isLoading: Boolean = true,
     val isCreatingProject: Boolean = false,
+    val isExporting: Boolean = false,
+    val exportError: String? = null,
     val showCreateDialog: Boolean = false,
     val showCreateStudioDialog: Boolean = false,
+    val showStudiosHubDialog: Boolean = false,
     val showInviteDialog: Boolean = false,
     val showEditProfileDialog: Boolean = false,
     val manageStudioId: String? = null,
     val renameTarget: Project? = null,
     val moveTarget: Project? = null,
     val copyTarget: Project? = null,
+    val shareTarget: Project? = null,
+    val pendingShare: PendingShare? = null,
     val pendingOpenProjectId: String? = null,
     val message: String? = null
 )
@@ -47,8 +53,12 @@ sealed interface HomeIntent {
 
     data object ShowCreateStudioDialog : HomeIntent
     data object DismissCreateStudioDialog : HomeIntent
-    data class CreateStudio(val name: String) : HomeIntent
+    data class CreateStudio(val name: String, val isPublic: Boolean) : HomeIntent
+    data class SetStudioVisibility(val studioId: String, val isPublic: Boolean) : HomeIntent
     data class DeleteStudio(val studioId: String) : HomeIntent
+
+    data object OpenStudiosHub : HomeIntent
+    data object DismissStudiosHub : HomeIntent
 
     data class OpenManageStudio(val studioId: String) : HomeIntent
     data object DismissManageStudio : HomeIntent
@@ -58,12 +68,14 @@ sealed interface HomeIntent {
         val studioId: String?,
         val newStudioName: String?,
         val username: String,
-        val role: CreatorRole
+        val role: CreatorRole,
+        val canEdit: Boolean
     ) : HomeIntent
     data class AddStudioMember(
         val studioId: String,
         val username: String,
-        val role: CreatorRole
+        val role: CreatorRole,
+        val canEdit: Boolean
     ) : HomeIntent
     data class RemoveStudioMember(val memberId: String) : HomeIntent
 
@@ -85,8 +97,17 @@ sealed interface HomeIntent {
     data object DismissCopyDialog : HomeIntent
     data class CopyProjectToStudio(val projectId: String, val targetStudioId: String?) : HomeIntent
 
+    data class RequestShare(val project: Project) : HomeIntent
+    data object DismissShareDialog : HomeIntent
+    data class ShareProjectZip(val projectId: String) : HomeIntent
+    data class SaveProjectZipLocal(val projectId: String, val targetUri: Uri) : HomeIntent
+    data class ShareProjectAudio(val projectId: String) : HomeIntent
+    data class SaveProjectAudioLocal(val projectId: String, val targetUri: Uri) : HomeIntent
+    data class ShareProjectMp4(val projectId: String, val imageUri: Uri?) : HomeIntent
+    data class SaveProjectMp4Local(val projectId: String, val imageUri: Uri?, val targetUri: Uri) : HomeIntent
+    data object ShareHandled : HomeIntent
+
     data class DeleteProject(val projectId: String) : HomeIntent
-    data class ExportProject(val projectId: String, val targetUri: Uri) : HomeIntent
     data class ImportProject(val sourceUri: Uri) : HomeIntent
     data object NavigationConsumed : HomeIntent
     data object MessageShown : HomeIntent

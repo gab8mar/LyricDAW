@@ -1,16 +1,21 @@
 package com.lyricdaw.ui.studio
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -33,9 +38,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,18 +51,21 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
@@ -83,6 +91,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -98,10 +107,12 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -109,15 +120,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyricdaw.audio.VocalFxPreset
 import com.lyricdaw.core.audio.sfx.SoundEffectPreset
 import com.lyricdaw.core.audio.timing.MusicalTimeConverter
 import com.lyricdaw.core.database.model.LyricBlock
@@ -134,13 +153,13 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private val CHANNEL_PALETTE = listOf(
-    Color(0xFF0EA5E9), // Canal 1: Sky Cyan
-    Color(0xFFF59E0B), // Canal 2: Amber
-    Color(0xFF10B981), // Canal 3: Emerald
+    Color(0xFF10B981), // Canal 1: Emerald
+    Color(0xFF0EA5E9), // Canal 2: Sky Cyan
+    Color(0xFFF59E0B), // Canal 3: Amber
     Color(0xFF8B5CF6), // Canal 4: Violet
     Color(0xFFF43F5E), // Canal 5: Rose
-    Color(0xFFF97316), // Canal 6: Orange
-    Color(0xFF14B8A6), // Canal 7: Teal
+    Color(0xFF14B8A6), // Canal 6: Teal
+    Color(0xFFF97316), // Canal 7: Orange
     Color(0xFF84CC16)  // Canal 8: Lime
 )
 
@@ -174,8 +193,34 @@ fun StudioScreen(
             action()
         } else {
             pendingPermissionAction = action
-            permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.onIntent(StudioIntent.ToggleBluetoothLiveMode)
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Permiso Bluetooth requerido para enlazar con el carro")
+            }
+        }
+    }
+
+    fun toggleBluetoothWithPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val hasBt = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasBt) {
+                btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                return
+            }
+        }
+        viewModel.onIntent(StudioIntent.ToggleBluetoothLiveMode)
     }
 
     val importAudioLauncher = rememberLauncherForActivityResult(
@@ -253,12 +298,17 @@ fun StudioScreen(
     LaunchedEffect(state.pendingShare) {
         val share = state.pendingShare
         if (share != null) {
-            ShareHelper.shareFile(
+            val res = ShareHelper.shareFile(
                 context = context,
                 file = share.file,
                 mimeType = share.mimeType,
                 chooserTitle = share.chooserTitle
             )
+            if (res.isFailure) {
+                snackbarHostState.showSnackbar(
+                    res.exceptionOrNull()?.message ?: "No se pudo abrir el menú de compartir"
+                )
+            }
             viewModel.onIntent(StudioIntent.ShareHandled)
         }
     }
@@ -313,7 +363,7 @@ fun StudioScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
-                            contentDescription = "Añadir pista, SFX, voz o texto"
+                            contentDescription = "Añadir pista, SFX, FX vocal, voz o texto"
                         )
                     }
                     IconButton(
@@ -394,8 +444,7 @@ fun StudioScreen(
                     onToggleMute = { viewModel.onIntent(StudioIntent.ToggleMute(it)) },
                     onToggleSolo = { viewModel.onIntent(StudioIntent.ToggleSolo(it)) },
                     onVolumeChange = { id, db -> viewModel.onIntent(StudioIntent.SetTrackVolume(id, db)) },
-                    onAnalyze = { viewModel.onIntent(StudioIntent.AnalyzeTrack(it)) },
-                    onDelete = { viewModel.onIntent(StudioIntent.DeleteTrack(it)) },
+                    onOpenOptions = { viewModel.onIntent(StudioIntent.OpenTrackOptions(it)) },
                     onOpenAddMenu = { viewModel.onIntent(StudioIntent.OpenAddLayerMenu) },
                     modifier = Modifier
                         .width(260.dp)
@@ -410,6 +459,7 @@ fun StudioScreen(
                         onToggleRecord = {
                             withAudioPermission { viewModel.onIntent(StudioIntent.ToggleRecord) }
                         },
+                        onToggleBluetooth = { toggleBluetoothWithPermission() },
                         onZoomChange = { viewModel.onIntent(StudioIntent.SetZoom(it)) },
                         onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) },
                         onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) },
@@ -435,6 +485,7 @@ fun StudioScreen(
                     onToggleRecord = {
                         withAudioPermission { viewModel.onIntent(StudioIntent.ToggleRecord) }
                     },
+                    onToggleBluetooth = { toggleBluetoothWithPermission() },
                     onZoomChange = { viewModel.onIntent(StudioIntent.SetZoom(it)) },
                     onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) },
                     onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) },
@@ -451,21 +502,19 @@ fun StudioScreen(
 
     if (state.showAddLayerMenu) {
         AddToTimelineDialog(
+            hasTracks = state.tracks.isNotEmpty(),
             onDismiss = { viewModel.onIntent(StudioIntent.DismissAddLayerMenu) },
             onAddAudioTrack = {
                 viewModel.onIntent(StudioIntent.DismissAddLayerMenu)
                 importAudioLauncher.launch(arrayOf("audio/*"))
             },
-            onAddSfx = {
-                viewModel.onIntent(StudioIntent.OpenSfxDialog)
-            },
+            onAddSfx = { viewModel.onIntent(StudioIntent.OpenSfxDialog) },
+            onOpenVocalFx = { viewModel.onIntent(StudioIntent.OpenVocalFxDialog) },
             onRecordVoice = {
                 viewModel.onIntent(StudioIntent.DismissAddLayerMenu)
                 withAudioPermission { viewModel.onIntent(StudioIntent.ToggleRecord) }
             },
-            onAddText = {
-                viewModel.onIntent(StudioIntent.FocusLyricComposer)
-            }
+            onAddText = { viewModel.onIntent(StudioIntent.FocusLyricComposer) }
         )
     }
 
@@ -475,6 +524,45 @@ fun StudioScreen(
             onSelectPreset = { preset ->
                 viewModel.onIntent(StudioIntent.AddSoundEffect(preset))
             }
+        )
+    }
+
+    if (state.showVocalFxDialog) {
+        VocalFxBankDialog(
+            tracks = state.tracks,
+            onDismiss = { viewModel.onIntent(StudioIntent.DismissVocalFxDialog) },
+            onApplyPreset = { trackId, preset ->
+                viewModel.onIntent(StudioIntent.ApplyVocalFxPreset(trackId, preset))
+            }
+        )
+    }
+
+    val editingTrackUi = state.tracks.firstOrNull { it.track.id == state.editingTrackId }
+    if (editingTrackUi != null) {
+        TrackOptionsDialog(
+            track = editingTrackUi.track,
+            onDismiss = { viewModel.onIntent(StudioIntent.DismissTrackOptions) },
+            onVolumeChange = { db ->
+                viewModel.onIntent(StudioIntent.SetTrackVolume(editingTrackUi.track.id, db))
+            },
+            onPanChange = { pan ->
+                viewModel.onIntent(StudioIntent.SetTrackPan(editingTrackUi.track.id, pan))
+            },
+            onToggleMute = { viewModel.onIntent(StudioIntent.ToggleMute(editingTrackUi.track.id)) },
+            onToggleSolo = { viewModel.onIntent(StudioIntent.ToggleSolo(editingTrackUi.track.id)) },
+            onNoiseReducerChange = { enabled, threshold ->
+                viewModel.onIntent(
+                    StudioIntent.SetTrackNoiseReducer(editingTrackUi.track.id, enabled, threshold)
+                )
+            },
+            onApplyPreset = { preset ->
+                viewModel.onIntent(StudioIntent.ApplyVocalFxPreset(editingTrackUi.track.id, preset))
+            },
+            onAnalyze = {
+                viewModel.onIntent(StudioIntent.DismissTrackOptions)
+                viewModel.onIntent(StudioIntent.AnalyzeTrack(editingTrackUi.track.id))
+            },
+            onDelete = { viewModel.onIntent(StudioIntent.DeleteTrack(editingTrackUi.track.id)) }
         )
     }
 
@@ -508,6 +596,7 @@ fun StudioScreen(
             .ifBlank { "LyricDAW" }
         ShareExportDialog(
             isExporting = state.isExporting,
+            errorMessage = state.exportError,
             hasTracks = state.tracks.isNotEmpty(),
             onDismiss = { viewModel.onIntent(StudioIntent.DismissShareDialog) },
             onShareAudio = { viewModel.onIntent(StudioIntent.ShareAudioMix) },
@@ -527,6 +616,7 @@ private fun TransportBar(
     onTogglePlayPause: () -> Unit,
     onStop: () -> Unit,
     onToggleRecord: () -> Unit,
+    onToggleBluetooth: () -> Unit,
     onZoomChange: (Float) -> Unit,
     onGridSnapChange: (GridSnap) -> Unit,
     onResegmentLyrics: () -> Unit,
@@ -629,6 +719,23 @@ private fun TransportBar(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Añadir", style = MaterialTheme.typography.labelSmall)
                 }
+                FilterChip(
+                    selected = state.isBluetoothLiveMode,
+                    onClick = onToggleBluetooth,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.BluetoothAudio,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (state.isBluetoothLiveMode) "Carro/BT ON" else "Carro/BT",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
                 Text(
                     text = "Rejilla:",
                     style = MaterialTheme.typography.labelSmall,
@@ -706,6 +813,22 @@ private fun StudioTimelineSection(
     val verticalScroll = rememberScrollState()
     val density = LocalDensity.current
     val pxPerSecond = with(density) { dpPerSecond.dp.toPx() }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+
+    val latestPlayheadMs by rememberUpdatedState(state.playheadMs)
+
+    // Keep the phone viewport following the playhead while playing or recording
+    LaunchedEffect(state.playheadMs, state.isPlaying, state.isRecording, pxPerSecond, viewportWidthPx) {
+        if ((state.isPlaying || state.isRecording) && viewportWidthPx > 0) {
+            val playheadPx = (state.playheadMs / 1000f) * pxPerSecond
+            val desiredScroll = (playheadPx - viewportWidthPx * 0.35f)
+                .roundToInt()
+                .coerceIn(0, horizontalScroll.maxValue)
+            if (kotlin.math.abs(horizontalScroll.value - desiredScroll) > 12) {
+                horizontalScroll.scrollTo(desiredScroll)
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (activeLyric != null) {
@@ -719,40 +842,8 @@ private fun StudioTimelineSection(
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
-            }
-        }
-
-        if (state.tracks.isEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.padding(12.dp)
-                ) {
-                    Text(
-                        text = "Usa + Añadir para sumar pistas, efectos de sonido, grabación de voz o texto.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(onClick = { onIntent(StudioIntent.OpenAddLayerMenu) }) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Añadir")
-                    }
-                }
             }
         }
 
@@ -760,6 +851,7 @@ private fun StudioTimelineSection(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .onSizeChanged { viewportWidthPx = it.width }
                 .verticalScroll(verticalScroll)
                 .horizontalScroll(horizontalScroll)
         ) {
@@ -772,7 +864,7 @@ private fun StudioTimelineSection(
                         onSeek = { ms -> onIntent(StudioIntent.SeekTo(ms)) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(32.dp)
+                            .height(38.dp)
                     )
 
                     state.tracks.forEachIndexed { index, loaded ->
@@ -781,9 +873,13 @@ private fun StudioTimelineSection(
                             channelColor = channelColorFor(index),
                             loaded = loaded,
                             dpPerSecond = dpPerSecond,
+                            pxPerSecond = pxPerSecond,
                             onToggleMute = { onIntent(StudioIntent.ToggleMute(loaded.track.id)) },
                             onToggleSolo = { onIntent(StudioIntent.ToggleSolo(loaded.track.id)) },
-                            onAnalyze = { onIntent(StudioIntent.AnalyzeTrack(loaded.track.id)) },
+                            onLongPress = { onIntent(StudioIntent.OpenTrackOptions(loaded.track.id)) },
+                            onCommitOffset = { newOffsetMs ->
+                                onIntent(StudioIntent.CommitTrackOffset(loaded.track.id, newOffsetMs))
+                            },
                             onDelete = { onIntent(StudioIntent.DeleteTrack(loaded.track.id)) }
                         )
                         HorizontalDivider()
@@ -795,22 +891,63 @@ private fun StudioTimelineSection(
                         playheadMs = state.playheadMs,
                         dpPerSecond = dpPerSecond,
                         pxPerSecond = pxPerSecond,
-                        onTapBlock = { onIntent(StudioIntent.OpenEditBlock(it)) },
+                        onOpenEdit = { onIntent(StudioIntent.OpenEditBlock(it)) },
                         onCommitBlockPosition = { id, newStartMs ->
                             onIntent(StudioIntent.CommitLyricBlockPosition(id, newStartMs))
+                        },
+                        onCommitBlockDuration = { id, newDurationMs ->
+                            onIntent(StudioIntent.CommitLyricBlockDuration(id, newDurationMs))
                         }
                     )
                 }
 
-                // Vertical 60fps Playhead overlay
-                val playheadX = ((state.playheadMs / 1000f) * dpPerSecond).dp
-                Box(
-                    modifier = Modifier
-                        .offset(x = playheadX)
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.secondary)
-                )
+                // Full-height Playhead overlay with draggable handle on the time ruler
+                val playheadPx = ((state.playheadMs / 1000f) * pxPerSecond).roundToInt()
+                val handleHalfPx = with(density) { 12.dp.roundToPx() }
+                Box(modifier = Modifier.matchParentSize()) {
+                    // Vertical glowing emerald line spanning ruler + tracks + lyrics
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(playheadPx, 0) }
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    // Draggable scrubber cap at top of ruler
+                    var scrubStartMs by remember { mutableLongStateOf(0L) }
+                    var scrubDragPx by remember { mutableFloatStateOf(0f) }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .offset { IntOffset((playheadPx - handleHalfPx).coerceAtLeast(0), 2) }
+                            .size(24.dp)
+                            .pointerInput(pxPerSecond) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        scrubStartMs = latestPlayheadMs
+                                        scrubDragPx = 0f
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        scrubDragPx += dragAmount
+                                        val deltaMs = ((scrubDragPx / pxPerSecond) * 1000f).roundToLong()
+                                        onIntent(StudioIntent.SeekTo((scrubStartMs + deltaMs).coerceAtLeast(0L)))
+                                    }
+                                )
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onPrimary)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -826,7 +963,14 @@ private fun TimelineRuler(
 ) {
     val lineColor = MaterialTheme.colorScheme.outlineVariant
     val barColor = MaterialTheme.colorScheme.primary
-    val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+    val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = remember(labelColor) {
+        TextStyle(color = labelColor, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    }
+
+    var rulerDragStartX by remember { mutableFloatStateOf(0f) }
 
     Canvas(
         modifier = modifier
@@ -837,7 +981,43 @@ private fun TimelineRuler(
                     onSeek(ms)
                 }
             }
+            .pointerInput(pxPerSecond) {
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        rulerDragStartX = startOffset.x
+                        val ms = ((rulerDragStartX / pxPerSecond) * 1000f).roundToLong().coerceAtLeast(0L)
+                        onSeek(ms)
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        rulerDragStartX = (rulerDragStartX + dragAmount).coerceAtLeast(0f)
+                        val ms = ((rulerDragStartX / pxPerSecond) * 1000f).roundToLong().coerceAtLeast(0L)
+                        onSeek(ms)
+                    }
+                )
+            }
     ) {
+        // Draw time markers every 2 seconds
+        val totalSeconds = (totalDurationMs / 1000L).toInt()
+        for (sec in 0..totalSeconds step 2) {
+            val x = sec * pxPerSecond
+            val m = sec / 60
+            val s = sec % 60
+            val timeStr = "%d:%02d".format(m, s)
+            drawLine(
+                color = lineColor,
+                start = Offset(x, size.height * 0.65f),
+                end = Offset(x, size.height),
+                strokeWidth = 1.5f
+            )
+            drawText(
+                textMeasurer = textMeasurer,
+                text = timeStr,
+                topLeft = Offset(x + 4f, 4f),
+                style = labelStyle
+            )
+        }
+
         if (project != null) {
             val beats = MusicalTimeConverter.gridLinesMs(
                 rangeStartMs = 0L,
@@ -850,34 +1030,44 @@ private fun TimelineRuler(
                 val x = (ms / 1000f) * pxPerSecond
                 val isBar = (index % project.timeSignature.numerator) == 0
                 drawLine(
-                    color = if (isBar) barColor else lineColor,
-                    start = Offset(x, if (isBar) 0f else size.height * 0.45f),
+                    color = if (isBar) barColor.copy(alpha = 0.7f) else lineColor.copy(alpha = 0.5f),
+                    start = Offset(x, if (isBar) size.height * 0.45f else size.height * 0.75f),
                     end = Offset(x, size.height),
-                    strokeWidth = if (isBar) 2.5f else 1f
+                    strokeWidth = if (isBar) 2f else 1f
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AudioTrackLane(
     channelNumber: Int,
     channelColor: Color,
     loaded: LoadedTrackUi,
     dpPerSecond: Float,
+    pxPerSecond: Float,
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
-    onAnalyze: () -> Unit,
+    onLongPress: () -> Unit,
+    onCommitOffset: (Long) -> Unit,
     onDelete: () -> Unit
 ) {
     val trackBg = channelColor.copy(alpha = 0.08f)
     val startOffsetDp = ((loaded.track.startOffsetMs / 1000f) * dpPerSecond).dp
+    var dragOffsetPx by remember(loaded.track.id, loaded.track.startOffsetMs) {
+        mutableFloatStateOf(0f)
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(trackBg)
+            .combinedClickable(
+                onClick = {},
+                onLongClick = onLongPress
+            )
     ) {
         // Left vertical channel color bar
         Box(
@@ -914,6 +1104,19 @@ private fun AudioTrackLane(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
+                if (loaded.track.fx.noiseReducer.enabled) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "NR",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
                 TextButton(onClick = onToggleMute, contentPadding = PaddingValues(horizontal = 6.dp)) {
                     Text(
                         text = "M",
@@ -926,10 +1129,10 @@ private fun AudioTrackLane(
                         color = if (loaded.track.isSolo) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onAnalyze, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onLongPress, modifier = Modifier.size(28.dp)) {
                     Icon(
-                        imageVector = Icons.Default.AutoFixHigh,
-                        contentDescription = "Analizar BPM y tono",
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Opciones, ruido y efectos",
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -946,10 +1149,27 @@ private fun AudioTrackLane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(62.dp)
+                    .pointerInput(loaded.track.id, loaded.track.startOffsetMs, pxPerSecond) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragOffsetPx = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetPx += dragAmount
+                            },
+                            onDragEnd = {
+                                val deltaMs = ((dragOffsetPx / pxPerSecond) * 1000f).roundToLong()
+                                val newOffset = (loaded.track.startOffsetMs + deltaMs).coerceAtLeast(0L)
+                                dragOffsetPx = 0f
+                                onCommitOffset(newOffset)
+                            },
+                            onDragCancel = { dragOffsetPx = 0f }
+                        )
+                    }
             ) {
                 Canvas(
                     modifier = Modifier
                         .padding(start = startOffsetDp)
+                        .graphicsLayer { translationX = dragOffsetPx }
                         .fillMaxSize()
                 ) {
                     val peaks = loaded.waveform
@@ -973,22 +1193,26 @@ private fun AudioTrackLane(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricTimelineLane(
     lyrics: List<LyricBlock>,
     playheadMs: Long,
     dpPerSecond: Float,
     pxPerSecond: Float,
-    onTapBlock: (LyricBlock) -> Unit,
-    onCommitBlockPosition: (blockId: String, newStartMs: Long) -> Unit
+    onOpenEdit: (LyricBlock) -> Unit,
+    onCommitBlockPosition: (blockId: String, newStartMs: Long) -> Unit,
+    onCommitBlockDuration: (blockId: String, newDurationMs: Long) -> Unit
 ) {
+    val density = LocalDensity.current
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
     ) {
         Text(
-            text = "Letras (arrastra con el dedo para mover · toca para editar)",
+            text = "Letras (arrastra para mover · borde derecho para estirar · mantén presionado para editar)",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -997,14 +1221,22 @@ private fun LyricTimelineLane(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(92.dp)
+                .height(96.dp)
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
         ) {
             lyrics.forEach { block ->
                 val isActive = playheadMs in block.startMs until block.endMs
                 val xDp = ((block.startMs / 1000f) * dpPerSecond).dp
-                val widthDp = ((block.durationMs / 1000f) * dpPerSecond).dp.coerceAtLeast(108.dp)
                 var dragOffsetPx by remember(block.id, block.startMs) { mutableFloatStateOf(0f) }
+                var resizeDeltaPx by remember(block.id, block.durationMs) { mutableFloatStateOf(0f) }
+
+                val baseWidthPx = with(density) {
+                    ((block.durationMs / 1000f) * dpPerSecond).dp.toPx()
+                }
+                val minWidthPx = with(density) { 80.dp.toPx() }
+                val liveWidthDp = with(density) {
+                    max(minWidthPx, baseWidthPx + resizeDeltaPx).toDp()
+                }
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1025,42 +1257,86 @@ private fun LyricTimelineLane(
                     modifier = Modifier
                         .offset(x = xDp, y = 8.dp)
                         .graphicsLayer { translationX = dragOffsetPx }
-                        .width(widthDp)
-                        .height(74.dp)
-                        .pointerInput(block.id, block.startMs, pxPerSecond) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { dragOffsetPx = 0f },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetPx += dragAmount
-                                },
-                                onDragEnd = {
-                                    val deltaMs = ((dragOffsetPx / pxPerSecond) * 1000f).roundToLong()
-                                    val newStart = (block.startMs + deltaMs).coerceAtLeast(0L)
-                                    dragOffsetPx = 0f
-                                    onCommitBlockPosition(block.id, newStart)
-                                },
-                                onDragCancel = { dragOffsetPx = 0f }
+                        .width(liveWidthDp)
+                        .height(78.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // Main draggable + tappable + long-pressable block body
+                        Column(
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .pointerInput(block.id, block.startMs, pxPerSecond) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { dragOffsetPx = 0f },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragOffsetPx += dragAmount
+                                        },
+                                        onDragEnd = {
+                                            val deltaMs = ((dragOffsetPx / pxPerSecond) * 1000f).roundToLong()
+                                            val newStart = (block.startMs + deltaMs).coerceAtLeast(0L)
+                                            dragOffsetPx = 0f
+                                            onCommitBlockPosition(block.id, newStart)
+                                        },
+                                        onDragCancel = { dragOffsetPx = 0f }
+                                    )
+                                }
+                                .combinedClickable(
+                                    onClick = { onOpenEdit(block) },
+                                    onLongClick = { onOpenEdit(block) }
+                                )
+                                .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
+                        ) {
+                            Text(
+                                text = block.sectionTag?.displayName ?: formatMs(block.startMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = block.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        .clickable { onTapBlock(block) }
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.padding(8.dp)
-                    ) {
-                        Text(
-                            text = block.sectionTag?.displayName ?: formatMs(block.startMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = block.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+
+                        // FL Studio-style right-edge resize handle
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(18.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                .pointerInput(block.id, block.durationMs, pxPerSecond) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { resizeDeltaPx = 0f },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            resizeDeltaPx += dragAmount
+                                        },
+                                        onDragEnd = {
+                                            val deltaMs = ((resizeDeltaPx / pxPerSecond) * 1000f).roundToLong()
+                                            val newDur = (block.durationMs + deltaMs).coerceAtLeast(500L)
+                                            resizeDeltaPx = 0f
+                                            onCommitBlockDuration(block.id, newDur)
+                                        },
+                                        onDragCancel = { resizeDeltaPx = 0f }
+                                    )
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(26.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.primary,
+                                        RoundedCornerShape(2.dp)
+                                    )
+                            )
+                        }
                     }
                 }
             }
@@ -1136,8 +1412,7 @@ private fun TrackMixerSidebar(
     onToggleMute: (String) -> Unit,
     onToggleSolo: (String) -> Unit,
     onVolumeChange: (String, Float) -> Unit,
-    onAnalyze: (String) -> Unit,
-    onDelete: (String) -> Unit,
+    onOpenOptions: (String) -> Unit,
     onOpenAddMenu: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1210,11 +1485,8 @@ private fun TrackMixerSidebar(
                                 onClick = { onToggleSolo(item.track.id) },
                                 label = { Text("S") }
                             )
-                            IconButton(onClick = { onAnalyze(item.track.id) }) {
-                                Icon(Icons.Default.AutoFixHigh, contentDescription = "Detectar BPM/Tono")
-                            }
-                            IconButton(onClick = { onDelete(item.track.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Eliminar")
+                            IconButton(onClick = { onOpenOptions(item.track.id) }) {
+                                Icon(Icons.Default.Tune, contentDescription = "Opciones y FX")
                             }
                         }
                     }
@@ -1226,9 +1498,11 @@ private fun TrackMixerSidebar(
 
 @Composable
 private fun AddToTimelineDialog(
+    hasTracks: Boolean,
     onDismiss: () -> Unit,
     onAddAudioTrack: () -> Unit,
     onAddSfx: () -> Unit,
+    onOpenVocalFx: () -> Unit,
     onRecordVoice: () -> Unit,
     onAddText: () -> Unit
 ) {
@@ -1249,10 +1523,18 @@ private fun AddToTimelineDialog(
                     subtitle = "Claps, 808, risers, lluvia, vinilo y más",
                     onClick = onAddSfx
                 )
+                if (hasTracks) {
+                    AddChoiceRow(
+                        icon = Icons.Default.GraphicEq,
+                        title = "Efectos para modificar voz (Nube Vocal)",
+                        subtitle = "Voz limpia, carro anti-ruido, pop, arena, radio...",
+                        onClick = onOpenVocalFx
+                    )
+                }
                 AddChoiceRow(
                     icon = Icons.Default.Mic,
                     title = "Grabación de voz",
-                    subtitle = "Graba en tiempo real sobre las pistas",
+                    subtitle = "Graba en vivo con eliminador de ruido activo",
                     onClick = onRecordVoice
                 )
                 AddChoiceRow(
@@ -1376,6 +1658,207 @@ private fun SoundEffectsBankDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VocalFxBankDialog(
+    tracks: List<LoadedTrackUi>,
+    onDismiss: () -> Unit,
+    onApplyPreset: (trackId: String, preset: VocalFxPreset) -> Unit
+) {
+    var selectedTrackId by remember(tracks) {
+        mutableStateOf(tracks.lastOrNull()?.track?.id.orEmpty())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text("Nube de Efectos de Voz")
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                if (tracks.isEmpty()) {
+                    Text("Agrega o graba una pista primero para aplicar efectos vocales.")
+                } else {
+                    Text("Aplicar al canal:", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tracks.forEachIndexed { idx, loaded ->
+                            FilterChip(
+                                selected = selectedTrackId == loaded.track.id,
+                                onClick = { selectedTrackId = loaded.track.id },
+                                label = { Text("#${idx + 1} ${loaded.track.name}") }
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    VocalFxPreset.entries.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (selectedTrackId.isNotEmpty()) {
+                                        onApplyPreset(selectedTrackId, preset)
+                                    }
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = preset.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = preset.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrackOptionsDialog(
+    track: Track,
+    onDismiss: () -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onPanChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleSolo: () -> Unit,
+    onNoiseReducerChange: (enabled: Boolean, thresholdDb: Float) -> Unit,
+    onApplyPreset: (VocalFxPreset) -> Unit,
+    onAnalyze: () -> Unit,
+    onDelete: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Canal: ${track.name}") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text("Volumen: ${track.volumeDb.roundToInt()} dB", style = MaterialTheme.typography.labelLarge)
+                Slider(
+                    value = track.volumeDb,
+                    onValueChange = onVolumeChange,
+                    valueRange = Track.VOLUME_DB_RANGE
+                )
+
+                Text(
+                    text = "Paneo: ${when {
+                        track.pan < -0.1f -> "Izq ${(-track.pan * 100).roundToInt()}%"
+                        track.pan > 0.1f -> "Der ${(track.pan * 100).roundToInt()}%"
+                        else -> "Centro"
+                    }}",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Slider(
+                    value = track.pan,
+                    onValueChange = onPanChange,
+                    valueRange = Track.PAN_RANGE
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = track.isMuted,
+                        onClick = onToggleMute,
+                        label = { Text("Silenciar (M)") }
+                    )
+                    FilterChip(
+                        selected = track.isSolo,
+                        onClick = onToggleSolo,
+                        label = { Text("Solo (S)") }
+                    )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Eliminador de Ruido", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = "Filtro 85 Hz + puerta vocal limpia",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = track.fx.noiseReducer.enabled,
+                        onCheckedChange = { enabled ->
+                            onNoiseReducerChange(enabled, track.fx.noiseReducer.thresholdDb)
+                        }
+                    )
+                }
+                if (track.fx.noiseReducer.enabled) {
+                    Text(
+                        text = "Sensibilidad puerta: ${track.fx.noiseReducer.thresholdDb.roundToInt()} dB",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Slider(
+                        value = track.fx.noiseReducer.thresholdDb,
+                        onValueChange = { th -> onNoiseReducerChange(true, th) },
+                        valueRange = -60f..-15f
+                    )
+                }
+
+                HorizontalDivider()
+
+                Text("Efectos rápidos de voz", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VocalFxPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = track.fx == preset.fxConfig,
+                            onClick = { onApplyPreset(preset) },
+                            label = { Text(preset.displayName, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onAnalyze) {
+                        Text("Detectar BPM/Tono")
+                    }
+                    TextButton(onClick = onDelete) {
+                        Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Listo")
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun EditBpmKeyDialog(
@@ -1472,6 +1955,7 @@ private fun EditBpmKeyDialog(
 @Composable
 private fun ShareExportDialog(
     isExporting: Boolean,
+    errorMessage: String?,
     hasTracks: Boolean,
     onDismiss: () -> Unit,
     onShareAudio: () -> Unit,
@@ -1504,7 +1988,10 @@ private fun ShareExportDialog(
         onDismissRequest = { if (!isExporting) onDismiss() },
         title = { Text("Compartir o guardar mezcla") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 if (!hasTracks) {
                     Text(
                         text = "Agrega o graba al menos una pista para exportar el audio o video.",
@@ -1519,6 +2006,21 @@ private fun ShareExportDialog(
                         text = "Renderizando mezcla...",
                         style = MaterialTheme.typography.labelSmall
                     )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
 
                 Text("Solo Audio (.wav)", style = MaterialTheme.typography.titleSmall)
@@ -1559,7 +2061,7 @@ private fun ShareExportDialog(
                             Icon(Icons.Default.Image, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = selectedImageName ?: "Portada automática (opcional elegir imagen)",
+                                text = selectedImageName ?: "Portada automática (o elige imagen)",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

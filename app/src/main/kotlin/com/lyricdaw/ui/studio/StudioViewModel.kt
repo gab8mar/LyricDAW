@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.lyricdaw.audio.toTrackFxParams
 import com.lyricdaw.core.audio.AudioEngine
 import com.lyricdaw.core.audio.TrackHandle
+import com.lyricdaw.core.audio.export.MixTrackInput
+import com.lyricdaw.core.audio.export.Mp4VideoExporter
+import com.lyricdaw.core.audio.export.OfflineWavMixer
 import com.lyricdaw.core.audio.importer.AudioImporter
 import com.lyricdaw.core.audio.timing.MusicalTimeConverter
 import com.lyricdaw.core.database.model.LyricBlock
@@ -30,6 +33,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.math.ceil
 import kotlin.math.roundToLong
 
 @HiltViewModel
@@ -40,6 +44,7 @@ class StudioViewModel @Inject constructor(
     private val fileStorage: ProjectFileStorage,
     private val audioEngine: AudioEngine,
     private val audioImporter: AudioImporter,
+    private val mp4VideoExporter: Mp4VideoExporter,
     private val speechToTextProvider: SpeechToTextProvider
 ) : ViewModel() {
 
@@ -230,6 +235,7 @@ class StudioViewModel @Inject constructor(
 
             is StudioIntent.ImportAudioTrack -> importAudioTrack(intent.uri)
             is StudioIntent.AnalyzeTrack -> analyzeExistingTrack(intent.trackId)
+            StudioIntent.AutoSegmentLyrics -> resegmentLyricsFromState()
 
             is StudioIntent.SetTrackVolume -> updateTrack(intent.trackId) {
                 it.copy(volumeDb = intent.volumeDb.coerceIn(Track.VOLUME_DB_RANGE))
@@ -251,10 +257,15 @@ class StudioViewModel @Inject constructor(
             }
 
             is StudioIntent.UpdateComposerText -> {
-                _uiState.update { it.copy(composerText = intent.text) }
+                if (intent.text.endsWith("\n") && intent.text.isNotBlank()) {
+                    _uiState.update { it.copy(composerText = intent.text.dropLast(1)) }
+                    submitComposerLines()
+                } else {
+                    _uiState.update { it.copy(composerText = intent.text) }
+                }
             }
 
-            StudioIntent.SubmitLyricLine -> submitComposerLine()
+            StudioIntent.SubmitLyricLine -> submitComposerLines()
             StudioIntent.StartSpeechDictation -> startSpeechDictation()
             StudioIntent.StopSpeechDictation -> speechToTextProvider.stopListening()
 
@@ -300,6 +311,47 @@ class StudioViewModel @Inject constructor(
                     projectRepository.deleteLyricBlocks(listOf(intent.blockId))
                     _uiState.update { it.copy(editingBlock = null) }
                 }
+            }
+
+            StudioIntent.OpenBpmKeyDialog -> {
+                _uiState.update { it.copy(showBpmKeyDialog = true) }
+            }
+
+            StudioIntent.DismissBpmKeyDialog -> {
+                _uiState.update { it.copy(showBpmKeyDialog = false) }
+            }
+
+            is StudioIntent.UpdateBpmAndKey -> {
+                viewModelScope.launch {
+                    projectRepository.updateMusicalMetadata(
+                        projectId = projectId,
+                        bpm = intent.bpm,
+                        musicalKey = intent.musicalKey
+                    )
+                    _uiState.update {
+                        it.copy(
+                            showBpmKeyDialog = false,
+                            message = "Actualizado: ${intent.bpm} BPM${intent.musicalKey?.let { k -> " · $k" } ?: ""}"
+                        )
+                    }
+                }
+            }
+
+            StudioIntent.OpenShareDialog -> {
+                _uiState.update { it.copy(showShareDialog = true) }
+            }
+
+            StudioIntent.DismissShareDialog -> {
+                _uiState.update { it.copy(showShareDialog = false) }
+            }
+
+            StudioIntent.ShareAudioMix -> exportAndShareAudio()
+            is StudioIntent.SaveAudioMixLocal -> exportAndSaveAudioLocal(intent.targetUri)
+            is StudioIntent.ShareMp4Video -> exportAndShareMp4(intent.imageUri)
+            is StudioIntent.SaveMp4VideoLocal -> exportAndSaveMp4Local(intent.imageUri, intent.targetUri)
+
+            StudioIntent.ShareHandled -> {
+                _uiState.update { it.copy(pendingShare = null) }
             }
 
             is StudioIntent.SetZoom -> {
@@ -355,11 +407,30 @@ class StudioViewModel @Inject constructor(
                     bpm = analysis.bpm,
                     musicalKey = analysis.musicalKey
                 )
-                _uiState.update {
-                    it.copy(
-                        isAnalyzing = false,
-                        message = "Pista lista · Detectado: ${analysis.bpm} BPM · ${analysis.musicalKey}"
+                val existingLyrics = _uiState.value.lyrics
+                val project = _uiState.value.project
+                if (existingLyrics.isNotEmpty() && project != null) {
+                    val segmented = autoSegmentLyrics(
+                        lyrics = existingLyrics,
+                        bpm = analysis.bpm,
+                        numerator = project.timeSignature.numerator,
+                        trackDurationMs = analysis.durationMs,
+                        primaryTrackId = newTrack.id
                     )
+                    projectRepository.replaceLyrics(projectId, segmented)
+                    _uiState.update {
+                        it.copy(
+                            isAnalyzing = false,
+                            message = "Pista lista · ${analysis.bpm} BPM · ${analysis.musicalKey} · ${segmented.size} estrofas segmentadas"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isAnalyzing = false,
+                            message = "Pista lista · Detectado: ${analysis.bpm} BPM · ${analysis.musicalKey}"
+                        )
+                    }
                 }
             } else {
                 _uiState.update {
@@ -396,6 +467,65 @@ class StudioViewModel @Inject constructor(
                     it.copy(isAnalyzing = false, message = "No se pudo analizar la pista")
                 }
             }
+        }
+    }
+
+    private fun resegmentLyricsFromState() {
+        val state = _uiState.value
+        val project = state.project ?: return
+        if (state.lyrics.isEmpty()) return
+
+        viewModelScope.launch {
+            val firstTrackFile = state.tracks.firstOrNull()?.let {
+                withContext(Dispatchers.IO) { fileStorage.resolveRelative(projectId, it.track.filePath) }
+            }
+            val trackDurationMs = if (firstTrackFile != null && firstTrackFile.exists()) {
+                withContext(Dispatchers.Default) {
+                    audioEngine.analyzeWavFile(firstTrackFile)?.durationMs ?: 0L
+                }
+            } else {
+                0L
+            }
+
+            val segmented = autoSegmentLyrics(
+                lyrics = state.lyrics,
+                bpm = project.bpm,
+                numerator = project.timeSignature.numerator,
+                trackDurationMs = trackDurationMs,
+                primaryTrackId = state.tracks.firstOrNull()?.track?.id
+            )
+            projectRepository.replaceLyrics(projectId, segmented)
+            _uiState.update {
+                it.copy(message = "${segmented.size} estrofas alineadas por compás (${project.bpm} BPM)")
+            }
+        }
+    }
+
+    private fun autoSegmentLyrics(
+        lyrics: List<LyricBlock>,
+        bpm: Int,
+        numerator: Int,
+        trackDurationMs: Long,
+        primaryTrackId: String?
+    ): List<LyricBlock> {
+        val barMs = MusicalTimeConverter.msPerBar(bpm, numerator).roundToLong().coerceAtLeast(500L)
+        val sorted = lyrics.sortedBy { it.startMs }
+        val count = sorted.size
+        val totalBars = if (trackDurationMs > 0L) (trackDurationMs / barMs).toInt() else count * 2
+        val startBar = if (totalBars >= count + 2) 1 else 0
+        val barsPerBlock = if (count > 0) {
+            ((totalBars - startBar) / count).coerceIn(1, 4)
+        } else {
+            1
+        }
+        val blockDurationMs = (barsPerBlock * barMs).coerceAtLeast(1000L)
+
+        return sorted.mapIndexed { idx, block ->
+            block.copy(
+                trackId = block.trackId ?: primaryTrackId,
+                startMs = (startBar + idx * barsPerBlock) * barMs,
+                durationMs = blockDurationMs
+            )
         }
     }
 
@@ -445,37 +575,50 @@ class StudioViewModel @Inject constructor(
         }
     }
 
-    private fun submitComposerLine() {
+    private fun submitComposerLines() {
         val state = _uiState.value
-        val text = state.composerText.trim()
+        val rawText = state.composerText
         val project = state.project ?: return
-        if (text.isEmpty()) return
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return
 
-        val rawStartMs = if (state.isPlaying) {
-            state.playheadMs
-        } else {
-            val endOfLastBlock = state.lyrics.maxOfOrNull { it.endMs } ?: 0L
-            maxOf(endOfLastBlock, state.playheadMs)
-        }
-
-        val snappedStart = snapIfEnabled(rawStartMs, project, state.gridSnap)
-        val defaultDuration = MusicalTimeConverter
+        val barMs = MusicalTimeConverter
             .msPerBar(project.bpm, project.timeSignature.numerator)
             .roundToLong()
-            .coerceAtLeast(1500L)
+            .coerceAtLeast(500L)
 
-        val newBlock = LyricBlock(
-            id = UUID.randomUUID().toString(),
-            projectId = project.id,
-            trackId = state.tracks.firstOrNull()?.track?.id,
-            text = text,
-            startMs = snappedStart,
-            durationMs = defaultDuration
-        )
+        var nextCycleStartMs = if (state.isPlaying) {
+            val snapped = snapIfEnabled(state.playheadMs, project, state.gridSnap)
+            snapped
+        } else {
+            val endOfLastBlock = state.lyrics.maxOfOrNull { it.endMs } ?: 0L
+            val anchor = maxOf(endOfLastBlock, state.playheadMs)
+            // Wait for the start of the next musical cycle when a stanza finishes
+            if (anchor == 0L) {
+                0L
+            } else {
+                ceil(anchor.toDouble() / barMs.toDouble()).toLong() * barMs
+            }
+        }
+
+        val newBlocks = lines.map { lineText ->
+            val block = LyricBlock(
+                id = UUID.randomUUID().toString(),
+                projectId = project.id,
+                trackId = state.tracks.firstOrNull()?.track?.id,
+                text = lineText,
+                startMs = nextCycleStartMs,
+                durationMs = barMs
+            )
+            nextCycleStartMs += barMs
+            block
+        }
 
         _uiState.update { it.copy(composerText = "") }
         viewModelScope.launch {
-            projectRepository.upsertLyricBlock(newBlock)
+            newBlocks.forEach { block ->
+                projectRepository.upsertLyricBlock(block)
+            }
         }
     }
 
@@ -519,6 +662,188 @@ class StudioViewModel @Inject constructor(
         viewModelScope.launch {
             projectRepository.upsertLyricBlock(existing.copy(startMs = snapped))
         }
+    }
+
+    private fun exportAndShareAudio() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val safeName = safeProjectFileName()
+            val outFile = File(exportCacheDir(), "$safeName.wav")
+            val result = bounceProjectMix(outFile)
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        showShareDialog = false,
+                        pendingShare = PendingShare(
+                            file = outFile,
+                            mimeType = "audio/wav",
+                            chooserTitle = "Compartir audio de ${it.project?.title ?: "LyricDAW"}"
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        message = err.message ?: "No se pudo exportar el audio"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun exportAndSaveAudioLocal(targetUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val tempFile = File(exportCacheDir(), "temp_mix_${System.currentTimeMillis()}.wav")
+            val bounceResult = bounceProjectMix(tempFile)
+            val saveResult = bounceResult.mapCatching {
+                withContext(Dispatchers.IO) {
+                    val outStream = context.contentResolver.openOutputStream(targetUri)
+                        ?: throw IllegalStateException("No se pudo abrir el archivo de destino")
+                    outStream.use { out ->
+                        tempFile.inputStream().use { input -> input.copyTo(out) }
+                    }
+                }
+            }
+            tempFile.delete()
+            saveResult.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        showShareDialog = false,
+                        message = "Audio guardado en dispositivo"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        message = err.message ?: "No se pudo guardar el audio"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun exportAndShareMp4(imageUri: Uri?) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val safeName = safeProjectFileName()
+            val tempWav = File(exportCacheDir(), "temp_mp4_${System.currentTimeMillis()}.wav")
+            val outMp4 = File(exportCacheDir(), "$safeName.mp4")
+
+            val result = bounceProjectMix(tempWav).mapCatching {
+                val title = _uiState.value.project?.title ?: "LyricDAW"
+                mp4VideoExporter.exportAudioWithImageToMp4(
+                    wavFile = tempWav,
+                    imageUri = imageUri,
+                    titleOverlay = title,
+                    outputMp4File = outMp4
+                ).getOrThrow()
+            }
+            tempWav.delete()
+
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        showShareDialog = false,
+                        pendingShare = PendingShare(
+                            file = outMp4,
+                            mimeType = "video/mp4",
+                            chooserTitle = "Compartir video de ${it.project?.title ?: "LyricDAW"}"
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        message = err.message ?: "No se pudo crear el video MP4"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun exportAndSaveMp4Local(imageUri: Uri?, targetUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true) }
+            val tempWav = File(exportCacheDir(), "temp_mp4_wav_${System.currentTimeMillis()}.wav")
+            val tempMp4 = File(exportCacheDir(), "temp_mp4_out_${System.currentTimeMillis()}.mp4")
+
+            val result = bounceProjectMix(tempWav).mapCatching {
+                val title = _uiState.value.project?.title ?: "LyricDAW"
+                mp4VideoExporter.exportAudioWithImageToMp4(
+                    wavFile = tempWav,
+                    imageUri = imageUri,
+                    titleOverlay = title,
+                    outputMp4File = tempMp4
+                ).getOrThrow()
+                withContext(Dispatchers.IO) {
+                    val outStream = context.contentResolver.openOutputStream(targetUri)
+                        ?: throw IllegalStateException("No se pudo abrir el destino MP4")
+                    outStream.use { out ->
+                        tempMp4.inputStream().use { input -> input.copyTo(out) }
+                    }
+                }
+            }
+            tempWav.delete()
+            tempMp4.delete()
+
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        showShareDialog = false,
+                        message = "Video MP4 guardado en dispositivo"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        message = err.message ?: "No se pudo guardar el video MP4"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun bounceProjectMix(outWavFile: File): Result<Long> {
+        val state = _uiState.value
+        val sampleRate = state.project?.sampleRate ?: Project.DEFAULT_SAMPLE_RATE
+        val mixInputs = withContext(Dispatchers.IO) {
+            state.tracks.mapNotNull { loaded ->
+                val wav = runCatching {
+                    fileStorage.resolveRelative(projectId, loaded.track.filePath)
+                }.getOrNull() ?: return@mapNotNull null
+                MixTrackInput(
+                    wavFile = wav,
+                    startOffsetMs = loaded.track.startOffsetMs,
+                    volumeDb = loaded.track.volumeDb,
+                    pan = loaded.track.pan,
+                    isMuted = loaded.track.isMuted,
+                    isSolo = loaded.track.isSolo
+                )
+            }
+        }
+        return OfflineWavMixer.bounceToWav(
+            tracks = mixInputs,
+            outputWavFile = outWavFile,
+            targetSampleRate = sampleRate
+        )
+    }
+
+    private fun exportCacheDir(): File = File(context.cacheDir, "exports").apply {
+        if (!exists()) mkdirs()
+    }
+
+    private fun safeProjectFileName(): String {
+        val raw = _uiState.value.project?.title ?: "LyricDAW"
+        return raw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "LyricDAW" }
     }
 
     private fun snapIfEnabled(ms: Long, project: Project, gridSnap: GridSnap): Long {

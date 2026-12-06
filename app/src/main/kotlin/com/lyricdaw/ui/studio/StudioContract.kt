@@ -5,12 +5,19 @@ import com.lyricdaw.core.audio.TrackHandle
 import com.lyricdaw.core.database.model.LyricBlock
 import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.Track
+import java.io.File
 
 enum class GridSnap(val label: String, val subdivisionPerBeat: Int?) {
     FREE("Libre", null),
     QUARTER("1/4", 1),
     EIGHTH("1/8", 2)
 }
+
+data class PendingShare(
+    val file: File,
+    val mimeType: String,
+    val chooserTitle: String
+)
 
 data class LoadedTrackUi(
     val track: Track,
@@ -43,6 +50,7 @@ data class StudioUiState(
     val isPlaying: Boolean = false,
     val isRecording: Boolean = false,
     val isAnalyzing: Boolean = false,
+    val isExporting: Boolean = false,
     val isListeningSpeech: Boolean = false,
     val playheadMs: Long = 0L,
     val masterPeakL: Float = 0f,
@@ -51,6 +59,9 @@ data class StudioUiState(
     val gridSnap: GridSnap = GridSnap.QUARTER,
     val composerText: String = "",
     val editingBlock: LyricBlock? = null,
+    val showBpmKeyDialog: Boolean = false,
+    val showShareDialog: Boolean = false,
+    val pendingShare: PendingShare? = null,
     val message: String? = null
 )
 
@@ -62,6 +73,7 @@ sealed interface StudioIntent {
 
     data class ImportAudioTrack(val uri: Uri) : StudioIntent
     data class AnalyzeTrack(val trackId: String) : StudioIntent
+    data object AutoSegmentLyrics : StudioIntent
     data class SetTrackVolume(val trackId: String, val volumeDb: Float) : StudioIntent
     data class ToggleMute(val trackId: String) : StudioIntent
     data class ToggleSolo(val trackId: String) : StudioIntent
@@ -78,6 +90,18 @@ sealed interface StudioIntent {
     data class SaveEditedBlock(val block: LyricBlock) : StudioIntent
     data class SplitBlockAtPlayhead(val blockId: String) : StudioIntent
     data class DeleteBlock(val blockId: String) : StudioIntent
+
+    data object OpenBpmKeyDialog : StudioIntent
+    data object DismissBpmKeyDialog : StudioIntent
+    data class UpdateBpmAndKey(val bpm: Int, val musicalKey: String?) : StudioIntent
+
+    data object OpenShareDialog : StudioIntent
+    data object DismissShareDialog : StudioIntent
+    data object ShareAudioMix : StudioIntent
+    data class SaveAudioMixLocal(val targetUri: Uri) : StudioIntent
+    data class ShareMp4Video(val imageUri: Uri?) : StudioIntent
+    data class SaveMp4VideoLocal(val imageUri: Uri?, val targetUri: Uri) : StudioIntent
+    data object ShareHandled : StudioIntent
 
     data class SetZoom(val dpPerSecond: Float) : StudioIntent
     data class SetGridSnap(val gridSnap: GridSnap) : StudioIntent

@@ -1,5 +1,7 @@
 package com.lyricdaw.ui.studio
 
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -39,16 +41,20 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -57,10 +63,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,7 +93,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -90,7 +100,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,6 +108,7 @@ import com.lyricdaw.core.database.model.LyricBlock
 import com.lyricdaw.core.database.model.LyricTag
 import com.lyricdaw.core.database.model.Project
 import com.lyricdaw.core.database.model.Track
+import com.lyricdaw.util.ShareHelper
 import com.lyricdaw.util.hasRecordAudioPermission
 import com.lyricdaw.util.rememberRecordAudioPermissionRequester
 import kotlinx.coroutines.isActive
@@ -142,6 +152,35 @@ fun StudioScreen(
         }
     }
 
+    var pendingMp4ImageUri by remember { mutableStateOf<Uri?>(null) }
+    val saveAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/wav")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onIntent(StudioIntent.SaveAudioMixLocal(uri))
+        }
+    }
+    val saveMp4Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onIntent(StudioIntent.SaveMp4VideoLocal(pendingMp4ImageUri, uri))
+        }
+    }
+
+    LaunchedEffect(state.pendingShare) {
+        val share = state.pendingShare
+        if (share != null) {
+            ShareHelper.shareFile(
+                context = context,
+                file = share.file,
+                mimeType = share.mimeType,
+                chooserTitle = share.chooserTitle
+            )
+            viewModel.onIntent(StudioIntent.ShareHandled)
+        }
+    }
+
     LaunchedEffect(state.isPlaying, state.isRecording) {
         if (state.isPlaying || state.isRecording) {
             while (isActive) {
@@ -172,43 +211,20 @@ fun StudioScreen(
                     }
                 },
                 title = {
-                    Column {
-                        Text(
-                            text = state.project?.title ?: "Estudio",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        state.project?.let { proj ->
-                            val keyText = proj.musicalKey ?: "Tono sin analizar"
-                            Text(
-                                text = "${proj.bpm} BPM · ${proj.timeSignature.displayText} · $keyText",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                    Text(
+                        text = state.project?.title ?: "Estudio",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
                 actions = {
                     if (state.isAnalyzing) {
                         CircularProgressIndicator(
                             modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(22.dp),
-                            strokeWidth = 2.5.dp
+                                .padding(end = 8.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.dp
                         )
-                    } else {
-                        state.tracks.firstOrNull()?.let { firstTrack ->
-                            IconButton(
-                                onClick = {
-                                    viewModel.onIntent(StudioIntent.AnalyzeTrack(firstTrack.track.id))
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoFixHigh,
-                                    contentDescription = "Detectar BPM y tono"
-                                )
-                            }
-                        }
                     }
                     IconButton(
                         onClick = { importAudioLauncher.launch(arrayOf("audio/*")) }
@@ -217,6 +233,51 @@ fun StudioScreen(
                             imageVector = Icons.Default.AudioFile,
                             contentDescription = "Importar pista de audio"
                         )
+                    }
+                    IconButton(
+                        onClick = { viewModel.onIntent(StudioIntent.OpenShareDialog) }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Compartir o exportar"
+                        )
+                    }
+                    // Top-right compact editable BPM & Key badge
+                    state.project?.let { proj ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .clickable { viewModel.onIntent(StudioIntent.OpenBpmKeyDialog) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "${proj.bpm} BPM",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = proj.musicalKey ?: "Sin tono",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Editar BPM y tono",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
             )
@@ -268,7 +329,8 @@ fun StudioScreen(
                             withAudioPermission { viewModel.onIntent(StudioIntent.ToggleRecord) }
                         },
                         onZoomChange = { viewModel.onIntent(StudioIntent.SetZoom(it)) },
-                        onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) }
+                        onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) },
+                        onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) }
                     )
                     StudioTimelineSection(
                         state = state,
@@ -292,7 +354,8 @@ fun StudioScreen(
                         withAudioPermission { viewModel.onIntent(StudioIntent.ToggleRecord) }
                     },
                     onZoomChange = { viewModel.onIntent(StudioIntent.SetZoom(it)) },
-                    onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) }
+                    onGridSnapChange = { viewModel.onIntent(StudioIntent.SetGridSnap(it)) },
+                    onResegmentLyrics = { viewModel.onIntent(StudioIntent.AutoSegmentLyrics) }
                 )
                 StudioTimelineSection(
                     state = state,
@@ -315,6 +378,36 @@ fun StudioScreen(
             onDelete = { viewModel.onIntent(StudioIntent.DeleteBlock(editing.id)) }
         )
     }
+
+    val project = state.project
+    if (state.showBpmKeyDialog && project != null) {
+        EditBpmKeyDialog(
+            initialBpm = project.bpm,
+            initialKey = project.musicalKey,
+            onDismiss = { viewModel.onIntent(StudioIntent.DismissBpmKeyDialog) },
+            onConfirm = { bpm, key ->
+                viewModel.onIntent(StudioIntent.UpdateBpmAndKey(bpm, key))
+            }
+        )
+    }
+
+    if (state.showShareDialog) {
+        val safeTitle = (state.project?.title ?: "LyricDAW")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "LyricDAW" }
+        ShareExportDialog(
+            isExporting = state.isExporting,
+            hasTracks = state.tracks.isNotEmpty(),
+            onDismiss = { viewModel.onIntent(StudioIntent.DismissShareDialog) },
+            onShareAudio = { viewModel.onIntent(StudioIntent.ShareAudioMix) },
+            onSaveAudioLocal = { saveAudioLauncher.launch("$safeTitle.wav") },
+            onShareMp4 = { imgUri -> viewModel.onIntent(StudioIntent.ShareMp4Video(imgUri)) },
+            onSaveMp4Local = { imgUri ->
+                pendingMp4ImageUri = imgUri
+                saveMp4Launcher.launch("$safeTitle.mp4")
+            }
+        )
+    }
 }
 
 @Composable
@@ -324,7 +417,8 @@ private fun TransportBar(
     onStop: () -> Unit,
     onToggleRecord: () -> Unit,
     onZoomChange: (Float) -> Unit,
-    onGridSnapChange: (GridSnap) -> Unit
+    onGridSnapChange: (GridSnap) -> Unit,
+    onResegmentLyrics: () -> Unit
 ) {
     val project = state.project
     val barBeatText = remember(state.playheadMs, project?.bpm, project?.timeSignature) {
@@ -344,10 +438,10 @@ private fun TransportBar(
         tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 FilledTonalIconButton(onClick = onTogglePlayPause) {
@@ -376,7 +470,7 @@ private fun TransportBar(
                     )
                 }
 
-                Column(modifier = Modifier.padding(horizontal = 6.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                     Text(
                         text = formatMs(state.playheadMs),
                         style = MaterialTheme.typography.titleSmall,
@@ -394,7 +488,7 @@ private fun TransportBar(
                 MasterVuMeter(
                     left = state.masterPeakL,
                     right = state.masterPeakR,
-                    modifier = Modifier.width(64.dp).height(18.dp)
+                    modifier = Modifier.width(56.dp).height(16.dp)
                 )
 
                 IconButton(onClick = { onZoomChange(state.dpPerSecond - 20f) }) {
@@ -407,7 +501,8 @@ private fun TransportBar(
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState())
             ) {
                 Text(
                     text = "Rejilla:",
@@ -420,6 +515,14 @@ private fun TransportBar(
                         onClick = { onGridSnapChange(snap) },
                         label = { Text(snap.label, style = MaterialTheme.typography.labelSmall) }
                     )
+                }
+                if (state.lyrics.isNotEmpty()) {
+                    TextButton(
+                        onClick = onResegmentLyrics,
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text("Alinear estrofas", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
@@ -502,7 +605,7 @@ private fun StudioTimelineSection(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Row(
@@ -511,13 +614,13 @@ private fun StudioTimelineSection(
                     modifier = Modifier.padding(12.dp)
                 ) {
                     Text(
-                        text = "Importa una pista (.mp3/.wav/.m4a) para detectar BPM y tono automáticamente",
+                        text = "Puedes escribir ya abajo. Cuando agregues la pista, las estrofas se alinean al BPM y tono detectados.",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     OutlinedButton(onClick = onImportAudio) {
-                        Text("Importar audio")
+                        Text("Agregar pista")
                     }
                 }
             }
@@ -554,7 +657,7 @@ private fun StudioTimelineSection(
                         HorizontalDivider()
                     }
 
-                    // Dedicated Lyric Lane positioned below the audio tracks
+                    // Dedicated Lyric Lane directly below the tracks
                     LyricTimelineLane(
                         lyrics = state.lyrics,
                         playheadMs = state.playheadMs,
@@ -727,7 +830,7 @@ private fun LyricTimelineLane(
             .padding(vertical = 8.dp)
     ) {
         Text(
-            text = "Letras (arrastra con el dedo para mover en el tiempo · toca para editar)",
+            text = "Letras (arrastra con el dedo para mover · toca para editar)",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -831,10 +934,10 @@ private fun BottomLyricComposerBar(
             OutlinedTextField(
                 value = text,
                 onValueChange = onTextChange,
-                placeholder = { Text("Toca para escribir tu letra...") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                placeholder = { Text("Toca para escribir (Enter = nueva estrofa)...") },
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSubmit() }),
                 modifier = Modifier.weight(1f)
             )
             FilledTonalIconButton(
@@ -859,7 +962,7 @@ private fun BottomLyricComposerBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Agregar verso al timeline"
+                    contentDescription = "Agregar estrofa al timeline"
                 )
             }
         }
@@ -932,6 +1035,239 @@ private fun TrackMixerSidebar(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun EditBpmKeyDialog(
+    initialBpm: Int,
+    initialKey: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (bpm: Int, musicalKey: String?) -> Unit
+) {
+    val notes = listOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+    val initialNote = initialKey?.substringBefore(' ')?.takeIf { it in notes } ?: "C"
+    val initialMinor = initialKey?.endsWith("Minor", ignoreCase = true) == true
+
+    var bpmValue by remember { mutableIntStateOf(initialBpm.coerceIn(Project.BPM_RANGE)) }
+    var selectedNote by remember { mutableStateOf(initialNote) }
+    var isMinor by remember { mutableStateOf(initialMinor) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("BPM y Tono del proyecto") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "$bpmValue BPM",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row {
+                        TextButton(onClick = { bpmValue = (bpmValue - 1).coerceIn(Project.BPM_RANGE) }) {
+                            Text("-1")
+                        }
+                        TextButton(onClick = { bpmValue = (bpmValue + 1).coerceIn(Project.BPM_RANGE) }) {
+                            Text("+1")
+                        }
+                    }
+                }
+                Slider(
+                    value = bpmValue.toFloat(),
+                    onValueChange = { bpmValue = it.roundToInt().coerceIn(Project.BPM_RANGE) },
+                    valueRange = Project.BPM_RANGE.first.toFloat()..Project.BPM_RANGE.last.toFloat()
+                )
+
+                Text("Nota tónica", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    notes.forEach { note ->
+                        FilterChip(
+                            selected = selectedNote == note,
+                            onClick = { selectedNote = note },
+                            label = { Text(note) }
+                        )
+                    }
+                }
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        selected = !isMinor,
+                        onClick = { isMinor = false }
+                    ) {
+                        Text("Mayor (Major)")
+                    }
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        selected = isMinor,
+                        onClick = { isMinor = true }
+                    ) {
+                        Text("Menor (Minor)")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val mode = if (isMinor) "Minor" else "Major"
+                    onConfirm(bpmValue, "$selectedNote $mode")
+                }
+            ) {
+                Text("Aplicar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ShareExportDialog(
+    isExporting: Boolean,
+    hasTracks: Boolean,
+    onDismiss: () -> Unit,
+    onShareAudio: () -> Unit,
+    onSaveAudioLocal: () -> Unit,
+    onShareMp4: (Uri?) -> Unit,
+    onSaveMp4Local: (Uri?) -> Unit
+) {
+    val context = LocalContext.current
+    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedImageName by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedImageUri = uri
+            selectedImageName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) cursor.getString(idx) else null
+                        } else null
+                    }
+            }.getOrNull() ?: "Imagen seleccionada"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isExporting) onDismiss() },
+        title = { Text("Compartir o guardar mezcla") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!hasTracks) {
+                    Text(
+                        text = "Agrega o graba al menos una pista para exportar el audio o video.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (isExporting) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Renderizando mezcla...",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                Text("Solo Audio (.wav)", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = hasTracks && !isExporting,
+                        onClick = onShareAudio,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("WhatsApp / Apps")
+                    }
+                    OutlinedButton(
+                        enabled = hasTracks && !isExporting,
+                        onClick = onSaveAudioLocal,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Guardar local")
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text("Video (.mp4) con Imagen", style = MaterialTheme.typography.titleSmall)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = selectedImageName ?: "Portada automática (opcional elegir imagen)",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selectedImageUri != null) {
+                            IconButton(onClick = {
+                                selectedImageUri = null
+                                selectedImageName = null
+                            }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Quitar imagen")
+                            }
+                        } else {
+                            TextButton(
+                                enabled = !isExporting,
+                                onClick = { imagePicker.launch(arrayOf("image/*")) }
+                            ) {
+                                Text("Imagen")
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = hasTracks && !isExporting,
+                        onClick = { onShareMp4(selectedImageUri) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Compartir MP4")
+                    }
+                    OutlinedButton(
+                        enabled = hasTracks && !isExporting,
+                        onClick = { onSaveMp4Local(selectedImageUri) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Guardar MP4")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !isExporting, onClick = onDismiss) {
+                Text("Cerrar")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
